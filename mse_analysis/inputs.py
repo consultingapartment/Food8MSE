@@ -57,7 +57,9 @@ def load_market(path: Path) -> dict[str, Market]:
         return out
     with open(path, newline="", encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
-            t = r["ticker"].strip().upper()
+            t = (r.get("ticker") or "").strip().upper()
+            if not t:
+                continue
             year = _f(r.get("dps_year", ""))
             out[t] = Market(t, _f(r.get("price", "")), _d(r.get("price_date", "")), _f(r.get("dps", "")),
                             int(year) if year else None, _f(r.get("shares", "")))
@@ -70,9 +72,11 @@ def load_ownership(path: Path) -> dict[str, list[Ownership]]:
         return out
     with open(path, newline="", encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
-            t = r["ticker"].strip().upper()
+            t = (r.get("ticker") or "").strip().upper()
+            if not t:
+                continue
             out.setdefault(t, []).append(Ownership(
-                t, date.fromisoformat(r["snapshot"]), int(float(r["big_holders"] or 0)),
+                t, date.fromisoformat(r["snapshot"].strip()), int(float(r["big_holders"] or 0)),
                 float(r["big_share"] or 0), int(float(r["small_holders"] or 0)), float(r["small_share"] or 0)))
     for rows in out.values():
         rows.sort(key=lambda o: o.as_of)
@@ -84,7 +88,8 @@ def load_inputs(directory: Path) -> Inputs:
     ownership = load_ownership(directory / "ownership.csv")
     prices = load_prices(directory / "prices")
     for t, m in market.items():
-        if m.price is None and prices.get(t):
+        if prices.get(t):
             last = prices[t][-1]
-            m.price, m.price_date = last.close, last.day
+            if m.price is None or (m.price_date is not None and last.day > m.price_date):
+                m.price, m.price_date = last.close, last.day
     return Inputs(market, ownership, prices)
