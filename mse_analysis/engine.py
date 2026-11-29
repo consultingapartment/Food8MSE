@@ -1,6 +1,7 @@
 """Бүх шинжилгээг нэг дор тооцоолж `Result` болгоно. Excel бичих нь `workbook.py`-д."""
 from __future__ import annotations
 
+import statistics
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -61,7 +62,7 @@ def compute(reports: Path, inputs_dir: Path, today: date, a: Assumptions | None 
         r["piotroski"] = risk.piotroski(c)
         r["sens"] = risk.interest_sensitivity(c)
         r["break_even"] = risk.break_even(c)
-        r["no_interest"] = (c.flow(c.latest, "finance_cost")[0] or 0) == 0
+        r["no_interest"] = (c.flow(c.latest, "finance_cost")[0] or 0) == 0 and c.interest_debt(c.latest) < 1
         r["index"] = trends.index_series(c)
         r["margin_vol"] = trends.margin_volatility(c)
         r["breakdown"] = trends.breakdown(c)
@@ -96,12 +97,12 @@ def compute(reports: Path, inputs_dir: Path, today: date, a: Assumptions | None 
                 1.0 if x == y else valuation.correlation([growth[x][k] for k in years], [growth[y][k] for k in years])
                 if len(years) >= 3 else None)
 
-    # BCG
+    # BCG: медиан босго (нэг том компани бусдын ангиллыг гажуудуулахаас сэргийлнэ)
     pts = [(t, res.r[t]["val"].market_cap, res.r[t]["revenue_cagr"]) for t in tks if res.r[t]["val"]]
     ok = [(t, cap, g) for t, cap, g in pts if cap is not None and g is not None]
     if ok:
-        mc = sum(c for _, c, _ in ok) / len(ok)
-        mg = sum(g for _, _, g in ok) / len(ok)
+        mc = statistics.median(c for _, c, _ in ok)
+        mg = statistics.median(g for _, _, g in ok)
         res.bcg = {t: valuation.bcg_class(c, g, mc, mg) for t, c, g in ok}
         res.bcg["_mean_cap"], res.bcg["_mean_growth"] = mc, mg      # type: ignore[assignment]
 
