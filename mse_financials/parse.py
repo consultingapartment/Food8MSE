@@ -2,15 +2,14 @@
 from __future__ import annotations
 
 import io
-
 import logging
 import re
 from datetime import date
 from pathlib import Path
 from typing import Any, Optional
 
-from .models import Downloaded, ParsedReport, Period
 from .english import english_key, is_english
+from .models import Downloaded, ParsedReport, Period
 from .template import BS, BY_KEY, GROUP_HEADERS, IGNORED, IS, ITEMS, group_of, match_item, norm
 
 log = logging.getLogger(__name__)
@@ -139,7 +138,7 @@ def to_number(value: Any) -> Optional[float]:
     if isinstance(value, (int, float)):
         return float(value)
     if isinstance(value, str):
-        s = value.replace(",", "").replace(" ", "").replace(" ", "")
+        s = value.replace(",", "").replace("\u00a0", "").replace(" ", "")
         if NUMBER_RE.fullmatch(s):
             neg = s.startswith(("(", "-"))
             val = float(s.strip("()-"))
@@ -245,6 +244,10 @@ def extract_statement(rows: list[list[Any]], statement: str) -> tuple[dict[str, 
     return values, unmatched
 
 
+def _append_note(report: ParsedReport, note: str) -> None:
+    report.scale_note = f"{report.scale_note}; {note}" if report.scale_note else note
+
+
 # ----------------------------------------------------------------------------- тайлан
 def parse_report(item: Downloaded) -> Optional[ParsedReport]:
     """Нэг Excel тайланг стандарт загварт задална. Баланс/ОДТ олдохгүй бол None."""
@@ -294,11 +297,34 @@ def parse_report(item: Downloaded) -> Optional[ParsedReport]:
             report.values[key] = v if _is_per_share(key) else v * factor
         report.unmatched += unmatched
     v = report.values
-    if v.get("net_income") == 0 and v.get("profit_after_tax"):
-        # Зарим компани "Тайлант үеийн цэвэр ашиг" мөрийг 0 үлдээдэг (SUU 2024 Q4) — татварын дараах ашгаар орлуулна
+
+    # Нийт өр дутуу бол богино + урт хугацаат өрөөр нөхнө
+    if v.get("total_liabilities") is None and (v.get("total_stl") is not None or v.get("total_ltl") is not None):
+        v["total_liabilities"] = (v.get("total_stl") or 0.0) + (v.get("total_ltl") or 0.0)
+
+    # Балансын тэнцэтгэл шалгах: Нийт хөрөнгө == Нийт өр + Эздийн өмч
+    ta, tl, eq, ca = v.get("total_assets"), v.get("total_liabilities"), v.get("total_equity"), v.get("total_ca")
+    if tl is not None and eq is not None:
+        rhs = tl + eq
+        if rhs > 0 and (ta is None or abs(ta - rhs) / rhs > 0.01):
+            # Нийт хөрөнгө дутуу эсвэл ЭБХ-тэй андуурагдсан (ЭХ + уншсан дүн ≈ Өр + Өмч, жнь: TCK 2026 Q2) бол засна
+            if ta is None or (ca is not None and abs((ca + ta) - rhs) / rhs <= 0.01):
+                old = ta
+                v["total_assets"] = rhs
+                note = f"Нийт хөрөнгө ({old}) ≠ Өр+Өмч ({rhs:,.1f}) → Өр+Өмчөөр зассан"
+                _append_note(report, note)
+                log.warning("%s: %s", item.path.name, note)
+            else:
+                note = f"Балансын зөрүү >1%: Нийт хөрөнгө={ta:,.1f}, Өр+Өмч={rhs:,.1f}"
+                _append_note(report, note)
+                log.warning("%s: %s", item.path.name, note)
+
+    if v.get("net_income") in (None, 0) and v.get("profit_after_tax"):
+        # Зарим компани "Тайлант үеийн цэвэр ашиг" мөрийг хоосон/0 үлдээдэг (SUU 2024 Q4, MGLA 2024 Q4)
         v["net_income"] = v["profit_after_tax"] + (v.get("discontinued") or 0.0)
-        report.scale_note = "Цэвэр ашиг 0 байсан → татварын дараах ашгаар орлуулсан"
-        log.warning("%s: %s", item.path.name, report.scale_note)
+        note = "Цэвэр ашиг хоосон/0 байсан → татварын дараах ашгаар орлуулсан"
+        _append_note(report, note)
+        log.warning("%s: %s", item.path.name, note)
     return report
 
 
