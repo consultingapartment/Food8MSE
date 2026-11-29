@@ -37,12 +37,22 @@ def revenue_cagr(c: Company) -> Optional[float]:
     return cagr([(y, d["revenue"]) for y, d in t.items() if d["revenue"] is not None])
 
 
-def net_income_cagr(c: Company) -> Optional[float]:
-    """Цэвэр ашгийн олон жилийн дундаж өсөлт (CAGR, 12 сарын тайлангуудаар)."""
-    pts = sorted((y, d["net_income"]) for y, d in annual_table(c).items() if d["net_income"] is not None)
-    if len(pts) < 2 or pts[0][1] <= 0 or pts[-1][1] <= 0:
+def net_income_cagr(c: Company, max_years: int = 5, min_years: int = 2) -> Optional[float]:
+    """Цэвэр ашгийн сүүлийн 3–5 жилийн дундаж өсөлт (CAGR, 12 сарын тайлангуудаар).
+    Хэт эртний бага суурийн гажуудлаас сэргийлж `max_years` цонхоор тооцно."""
+    pts = sorted((y, d["net_income"]) for y, d in annual_table(c).items() if d["net_income"] is not None and d["net_income"] > 0)
+    if len(pts) < 2:
         return None
-    return cagr(pts)
+    y1, b = pts[-1]
+    in_win = [(y, v) for y, v in pts[:-1] if min_years <= (y1 - y) <= max_years]
+    if in_win:
+        y0, a = in_win[0]
+    else:
+        older = [(y, v) for y, v in pts[:-1] if (y1 - y) >= min_years]
+        if not older:
+            return None
+        y0, a = older[-1]
+    return cagr([(y0, a), (y1, b)], min_years=min_years)
 
 
 def index_series(c: Company) -> dict[int, float]:
