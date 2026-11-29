@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import time
 import warnings
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -15,19 +15,22 @@ from .config import BASE_URL, INSECURE_FALLBACK_DOMAINS, USER_AGENT
 
 log = logging.getLogger(__name__)
 
-_BROWSER_UA = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/131.0.0.0 Safari/537.36"
-)
-
 _BROWSER_HEADERS = {
-    "User-Agent": _BROWSER_UA,
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "mn-MN,mn;q=0.9,en-US;q=0.8,en;q=0.7",
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9,mn;q=0.8",
+    "DNT": "1",
+    "sec-ch-ua": '"Chromium";v="131", "Not.A/Brand";v="24", "Google Chrome";v="131"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
 }
 
 _CORS_HEADERS = {
+    "Accept": "*/*",
     "Sec-Fetch-Dest": "empty",
     "Sec-Fetch-Mode": "cors",
     "Sec-Fetch-Site": "same-origin",
@@ -47,7 +50,7 @@ class Client:
         self.insecure_domains = insecure_domains
         self._unverified_hosts: set[str] = set()   # гэрчилгээний алдаатай, баталгаажуулалтгүй татдаг хостууд
         self._warmed_hosts: set[str] = set()       # 403 үед браузерын header/cookie шинэчилсэн хостууд
-        self._session_tokens: dict[str, str] = {}  # хост -> open.mse.mn X-Session-Token
+        self._session_tokens: dict[str, str] = {}  # хост -> open.mse.mn x-session-token
         self.timeout = timeout
         self.delay = delay
         self.session = session or requests.Session()
@@ -115,44 +118,43 @@ class Client:
         self.session.headers.update(_BROWSER_HEADERS)
         nav_headers = {
             **_BROWSER_HEADERS,
+            "Cache-Control": "max-age=0",
             "Sec-Fetch-Dest": "document",
             "Sec-Fetch-Mode": "navigate",
             "Sec-Fetch-Site": "none",
+            "Sec-Fetch-User": "?1",
             "Upgrade-Insecure-Requests": "1",
         }
         try:
             self._request(referer, host, headers=nav_headers)
+            log.debug("%s: авсан cookie-үүд: %s", referer, sorted(self.session.cookies.keys()))
         except requests.RequestException as exc:
             log.debug("%s: эцэг хуудас ачаалахад алдаа: %s", referer, exc)
 
-        post_headers = {
+        # Chrome-ийн бодит хүсэлттэй яг ижил: Content-Type ба X-XSRF-TOKEN-гүй, Content-Length: 0
+        base_post_headers = {
             **_BROWSER_HEADERS,
             **_CORS_HEADERS,
-            "Accept": "*/*",
-            "Content-Type": "application/json",
             "Origin": root,
             "Referer": referer,
         }
-        xsrf = self.session.cookies.get("XSRF-TOKEN")
-        if xsrf:
-            post_headers["X-XSRF-TOKEN"] = unquote(xsrf)
-
         token_url = f"{root}/api/auth/session-token"
+        attempts = [
+            ("chrome-empty", {**base_post_headers, "Content-Length": "0"}, {"data": b""}),
+            ("json-empty", {**base_post_headers, "Content-Type": "application/json"}, {"json": {}}),
+        ]
         resp = None
-        for attempt_name, payload in (("empty", {"data": b""}), ("json={}", {"json": {}})):
-            hdrs = dict(post_headers)
-            if attempt_name == "empty":
-                hdrs["Content-Length"] = "0"
+        for name, hdrs, payload in attempts:
             try:
                 resp = self._request(token_url, host, headers=hdrs, method="POST", **payload)
             except requests.RequestException as exc:
-                log.debug("%s (%s): session-token авахад алдаа: %s", token_url, attempt_name, exc)
+                log.debug("%s (%s): session-token авахад алдаа: %s", token_url, name, exc)
                 resp = None
                 continue
             if resp.ok:
                 break
             snippet = " ".join((resp.text or "").split())[:300]
-            log.debug("%s (%s): хариу %s | %s", token_url, attempt_name, self._error_detail(resp), snippet)
+            log.debug("%s (%s): хариу %s | %s", token_url, name, self._error_detail(resp), snippet)
 
         if resp is None or not resp.ok:
             return None
@@ -180,9 +182,8 @@ class Client:
         if token:
             merged.update(_BROWSER_HEADERS)
             merged.update(_CORS_HEADERS)
-            merged["Accept"] = "*/*"
             merged["Referer"] = self._referer_for(url)
-            merged["X-Session-Token"] = token
+            merged["x-session-token"] = token
         if headers:
             merged.update(headers)
         return merged
@@ -194,9 +195,9 @@ class Client:
         body = resp.text or ""
         if "SESSION_REQUIRED" in body:
             token = self._acquire_session_token(url, host)
-            merged = {**_BROWSER_HEADERS, **_CORS_HEADERS, "Accept": "*/*", "Referer": referer}
+            merged = {**_BROWSER_HEADERS, **_CORS_HEADERS, "Referer": referer}
             if token:
-                merged["X-Session-Token"] = token
+                merged["x-session-token"] = token
             if headers:
                 merged.update(headers)
             return self._request(url, host, headers=merged)
