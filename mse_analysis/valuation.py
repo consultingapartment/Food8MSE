@@ -1,4 +1,4 @@
-"""Үнэлгээ: P/E, P/B, EV/EBIT, Graham Number, ногдол ашгийн өгөөж, бодит хямдрал, нэгдсэн оноо, BCG матриц."""
+"""Үнэлгээ: P/E, P/B, EV/EBIT, Graham Number, ногдол ашгийн өгөөж, бодит хямдрал, PEG/PEGY, нэгдсэн оноо, BCG матриц."""
 from __future__ import annotations
 
 import math
@@ -49,6 +49,10 @@ class Valuation:
     yield_at_graham: Optional[float]   # Graham Number-ээр авбал ногдлын өгөөж
     verdict: str = ""
     note: str = ""
+    earnings_growth: Optional[float] = None   # Ашгийн жилийн өсөлт (аравтын бутархай, жнь: 0.08 = 8%)
+    peg: Optional[float] = None               # P/E ÷ (Ашгийн өсөлт × 100)
+    pegy: Optional[float] = None              # P/E ÷ ((Ашгийн өсөлт + Ногдлын өгөөж) × 100)
+    lynch_verdict: str = ""                   # Питер Линчийн дүгнэлт
 
 
 def graham_number(eps: Optional[float], bvps: Optional[float], limit: float = 22.5) -> Optional[float]:
@@ -57,7 +61,45 @@ def graham_number(eps: Optional[float], bvps: Optional[float], limit: float = 22
     return math.sqrt(limit * eps * bvps)
 
 
-def value(c: Company, m: Market, a: Assumptions) -> Optional[Valuation]:
+def lynch_ratios(
+    pe: Optional[float],
+    earnings_growth: Optional[float],
+    div_yield: Optional[float],
+) -> tuple[Optional[float], Optional[float], str]:
+    """Питер Линчийн PEG болон PEGY харьцаа.
+
+    earnings_growth ба div_yield нь аравтын бутархай (жнь: 8% -> 0.08, 4% -> 0.04).
+    P/E <= 0 эсвэл хуваарь <= 0 үед сөрөг утга гаргахгүй (None буцаана).
+    """
+    if pe is None or pe <= 0 or earnings_growth is None:
+        return None, None, "ТООЦОХГҮЙ"
+
+    g_pct = earnings_growth * 100.0
+    d_pct = (div_yield or 0.0) * 100.0
+
+    peg = pe / g_pct if g_pct > 0 else None
+    total_pct = g_pct + d_pct
+    pegy = pe / total_pct if total_pct > 0 else None
+
+    if pegy is None:
+        return peg, None, "ТООЦОХГҮЙ"
+
+    rounded = round(pegy, 2)
+    if rounded < 1.0:
+        signal = "СУДЛАХ (<1)"
+    elif rounded == 1.0:
+        signal = "ТЭНЦВЭРТЭЙ (=1)"
+    else:
+        signal = "ҮНЭТЭЙ (>1)"
+    return peg, pegy, signal
+
+
+def value(
+    c: Company,
+    m: Market,
+    a: Assumptions,
+    earnings_growth: Optional[float] = None,
+) -> Optional[Valuation]:
     r = c.latest
     if r is None:
         return None
@@ -81,10 +123,12 @@ def value(c: Company, m: Market, a: Assumptions) -> Optional[Valuation]:
     p_target = None if not dps else dps / a.target_yield
     pe = div(price, eps) if (eps or 0) > 0 else None
     pb = div(price, bvps) if (bvps or 0) > 0 else None
+    peg, pegy, l_verdict = lynch_ratios(pe, earnings_growth, y)
     v = Valuation(
         c.ticker, basis, price, sh, eps, bvps, cap, pe, pb, ebit, debt, cash, ev,
         div(ev, ebit) if (ebit or 0) > 0 else None, gn, gm, dps, y, spread, real, real_disc, p_target,
-        div(gn, p_target), div(dps, gn))
+        div(gn, p_target), div(dps, gn),
+        earnings_growth=earnings_growth, peg=peg, pegy=pegy, lynch_verdict=l_verdict)
     v.verdict, v.note = verdict(v, a)
     return v
 
