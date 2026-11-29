@@ -39,9 +39,11 @@ def summarize(t: str, r: dict, a) -> list[str]:
     if v:
         g = f"Graham-аар {pct(v.graham_margin, 0)} хямд" if (v.graham_margin or 0) > 0 else (
             f"Graham-аар {pct(-v.graham_margin, 0)} үнэтэй" if v.graham_margin is not None else "Graham тооцогдохгүй")
+        lynch = (f"Питер Линч: PEG {num(v.peg)}, PEGY {num(v.pegy)} ({v.lynch_verdict})."
+                 if v.pegy is not None else f"Питер Линч: PEGY {v.lynch_verdict.lower()}.")
         out.append(f"Үнэлгээ: P/E {num(v.pe, 1)}, P/B {num(v.pb)}, EV/EBIT {num(v.ev_ebit, 1)}; {g}. "
                    f"Ногдлын өгөөж {pct(v.div_yield)} (хадгаламж {pct(a.deposit_rate, 0)}-тай {pct(v.div_spread, 1, True)} зөрүү). "
-                   f"Дүгнэлт: {v.verdict}.")
+                   f"{lynch} Дүгнэлт: {v.verdict}.")
     risks = []
     if r["altman"]:
         risks.append(f"Altman Z {num(r['altman']['z'])} — {r['altman']['zone']}")
