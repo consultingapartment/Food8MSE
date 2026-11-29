@@ -34,6 +34,7 @@ class Sheet:
     def __init__(self, wb: Workbook, title: str, widths: Optional[list[float]] = None, tab: str | None = None):
         self.ws: Worksheet = wb.create_sheet(title[:31])
         self.row = 1
+        self.ncols = len(widths) if widths else 12
         if tab:
             self.ws.sheet_properties.tabColor = tab
         for i, w in enumerate(widths or [], 1):
@@ -48,21 +49,22 @@ class Sheet:
         c.font = Font(bold=True, size=14, color=NAVY)
         self.row += 1
         if sub:
-            self.note(sub)
+            self.note(sub, self.ncols)
 
-    def h2(self, text: str):
+    def h2(self, text: str, cols: int | None = None):
         self.row += 1
         c = self.ws.cell(self.row, 1, text)
         c.font = Font(bold=True, size=11, color="FFFFFF")
-        for col in range(1, 13):
+        for col in range(1, (cols or self.ncols) + 1):
             self.ws.cell(self.row, col).fill = PatternFill("solid", fgColor=NAVY)
         self.row += 1
 
-    def note(self, text: str, cols: int = 12, height: float | None = None):
+    def note(self, text: str, cols: int | None = None, height: float | None = None):
+        n = cols or self.ncols
         c = self.ws.cell(self.row, 1, text)
         c.alignment = Alignment(wrap_text=True, vertical="top")
         c.font = Font(color="404040")
-        self.ws.merge_cells(start_row=self.row, start_column=1, end_row=self.row, end_column=cols)
+        self.ws.merge_cells(start_row=self.row, start_column=1, end_row=self.row, end_column=n)
         self.ws.row_dimensions[self.row].height = height or max(15.0, 15.0 * (len(text) // 150 + 1))
         self.row += 1
 
@@ -155,8 +157,8 @@ def _summary(wb, res: Result):
     s.title("НЭГДСЭН ДҮГНЭЛТ — ХҮНС, УНДААНЫ САЛБАРЫН 8 ХК")
     last = max(c.latest.end_date for c in res.companies.values())
     s.note(f"Тооцоолсон огноо: {res.today}. Сүүлийн тайлан: {last}. Ханшийн сүүлийн өгөгдөл: {res.as_of_prices or '—'}. "
-           f"Орлого, ашиг нь сүүлийн 12 сар (LTM). Хадгаламжийн хүү {res.assumptions.deposit_rate:.0%}, "
-           f"ногдол ашгийн шаардах өгөөж {res.assumptions.target_yield:.0%}. Энэ нь хөрөнгө оруулалтын зөвлөгөө биш.", 13)
+           f"Орлого, ашиг, маржин нь сүүлийн 12 сар (LTM). Хадгаламжийн хүү {res.assumptions.deposit_rate:.0%}, "
+           f"шаардах өгөөж {res.assumptions.target_yield:.0%}. Энэ нь хөрөнгө оруулалтын зөвлөгөө биш.", 13)
     rows = []
     for t in sorted(res.tickers, key=lambda t: -(res.r[t]["score"]["total"] or -1)):
         r = res.r[t]
@@ -166,12 +168,12 @@ def _summary(wb, res: Result):
                      rt.get("revenue_yoy"), rt.get("net_margin"), rt.get("roe"), rt.get("current_ratio"),
                      rt.get("debt_to_equity"), v.pe if v else None, v.pb if v else None,
                      v.real_discount if v else None, sc["total"], sc["rating"]])
-    s.h2("НЭГДСЭН СКОРКАРД")
+    s.h2("НЭГДСЭН СКОРКАРД", 13)
     s.table(["Компани", "Сүүлийн\nтайлан", "Орлого\n(тэрбум ₮)", "Орлогын\nөсөлт YoY", "Цэвэр ашгийн\nмаржин", "ROE",
              "Хөрвөх чадвар\n(Current)", "Өр/Өмч", "P/E", "P/B", "Бодит\nхямдрал", "Нийт оноо\n/100", "Зөвлөмж"],
             rows, [None, None, "bn", "pct", "pct", "pct", "x", "x", "n1", "n2", "pct", "pts", None],
             fills={12: RATING_FILL})
-    s.h2("КОМПАНИ БҮРЭЭР ДҮГНЭЛТ")
+    s.h2("КОМПАНИ БҮРЭЭР ДҮГНЭЛТ", 13)
     for t in res.tickers:
         for i, line in enumerate(summarize(t, res.r[t], res.assumptions)):
             c = s.ws.cell(s.row, 1, line)
@@ -183,7 +185,7 @@ def _summary(wb, res: Result):
             s.row += 1
         s.row += 1
     if res.warnings:
-        s.h2("ӨГӨГДЛИЙН АНХААРУУЛГА")
+        s.h2("ӨГӨГДЛИЙН АНХААРУУЛГА", 13)
         for w in res.warnings:
             s.ws.cell(s.row, 1, "• " + w)
             s.row += 1
@@ -192,7 +194,8 @@ def _summary(wb, res: Result):
 
 # ------------------------------------------------------------------ 2. Оноо
 def _scores(wb, res: Result):
-    s = Sheet(wb, "Оноо", [30] + [13] * 9, "2F5597")
+    ncols = 2 + len(res.tickers)
+    s = Sheet(wb, "Оноо", [30, 10] + [13] * len(res.tickers), "2F5597")
     s.title("100 ОНООНЫ ҮНЭЛГЭЭ", "Хэсэг бүр 0–100 оноотой, жингээр нь нэгтгэнэ. Тооцох боломжгүй хэсгийн жинг бусад хэсэгт нормчилно. "
            f"Зөвлөмж: ≥{res.assumptions.rating_buy:.0f} ХУДАЛДАН АВАХ, ≥{res.assumptions.rating_hold:.0f} ХАДГАЛАХ, бусад ЗАРАХ.")
     keys = list(res.weights._order)
@@ -208,7 +211,7 @@ def _scores(wb, res: Result):
         c.fill = PatternFill("solid", fgColor=RATING_FILL.get(c.value, "FFFFFF"))
         c.font = Font(bold=True)
     s.blank()
-    s.h2("ОНОО БҮРЭЛДЭХ ДҮРЭМ")
+    s.h2("ОНОО БҮРЭЛДЭХ ДҮРЭМ", ncols)
     for line in [
         "Ашигт ажиллагаа: ROE (0→20%), цэвэр ашгийн маржин (0→15%), ROA (0→10%)-ийн дундаж.",
         "Өсөлт: орлогын YoY (−10%→+20%), цэвэр ашгийн YoY (−30%→+30%), орлогын CAGR (0→20%).",
@@ -230,9 +233,9 @@ def _scores(wb, res: Result):
 
 # ------------------------------------------------------------------ 3. Харьцаа
 def _ratios(wb, res: Result):
-    s = Sheet(wb, "Харьцаа", [52] + [13] * 8, "2F5597")
+    s = Sheet(wb, "Харьцаа", [52] + [13] * len(res.tickers), "2F5597")
     s.title("ХАРЬЦААНЫ ШИНЖИЛГЭЭ — СҮҮЛИЙН ТАЙЛАН", "Орлогын мөрийг сүүлийн 12 сараар (LTM, дутуу бол жилчилсэн), дундаж үлдэгдлийг өмнөх оны эцэс ба "
-           "одоогийн дундажаар тооцсон. Хоосон нүд = тооцох өгөгдөл/утга байхгүй.")
+           "одоогийн дунджаар тооцсон. Хоосон нүд = тооцох өгөгдөл/утга байхгүй.")
     s.blank()
     rows = [["Тайлан"] + [res.r[t]["company"].latest.period.label for t in res.tickers],
             ["Суурь"] + [res.r[t]["ratios"].get("_basis") for t in res.tickers]]
@@ -295,24 +298,28 @@ def _dupont(wb, res: Result):
 # ------------------------------------------------------------------ Түүхэн хандлага
 def _trends(wb, res: Result):
     years = sorted({y for t in res.tickers for y in res.r[t]["annual"]})
-    s = Sheet(wb, "Түүхэн хандлага", [22] + [10] * (len(years) + 3), "2F5597")
+    s = Sheet(wb, "Түүхэн хандлага", [22] + [10] * (len(years) + 1), "2F5597")
     s.title("ТҮҮХЭН ХАНДЛАГА — ЖИЛЭЭР (Q4 буюу 12 сарын тайлантай жилүүд)",
-            "Хоосон нүд = тухайн жилийн 12 сарын тайлан нэгтгэгдээгүй. CAGR = эхний ба сүүлийн жилийн орлогоор.")
+            "Хоосон нүд = тухайн жилийн 12 сарын тайлан нэгтгэгдээгүй. Орлогын CAGR = эхний ба сүүлийн жилээр; Цэвэр ашгийн CAGR = сүүлийн 3–5 жилээр.")
     from .trends import METRICS
     spans = {}
     for key, label, kind in METRICS:
-        s.h2(label)
+        extra = key in ("revenue", "net_income")
+        s.h2(label, 1 + len(years) + (1 if extra else 0))
         rows = []
         for t in res.tickers:
             ann = res.r[t]["annual"]
             row = [t] + [ann.get(y, {}).get(key) for y in years]
             if key == "revenue":
                 row.append(res.r[t]["revenue_cagr"])
+            elif key == "net_income":
+                row.append(res.r[t]["net_income_cagr"])
             rows.append(row)
-        heads = ["Компани"] + [str(y) for y in years] + (["CAGR"] if key == "revenue" else [])
-        h, e = s.table(heads, rows, [None] + [kind] * len(years) + ["pct"])
+        cagr_head = ["CAGR"] if key == "revenue" else ["CAGR (3–5ж)"] if key == "net_income" else []
+        heads = ["Компани"] + [str(y) for y in years] + cagr_head
+        h, e = s.table(heads, rows, [None] + [kind] * len(years) + (["pct"] if extra else []))
         spans[key] = (h, e)
-    s.h2("ОРЛОГЫН ИНДЕКС (анхны жил = 100)")
+    s.h2("ОРЛОГЫН ИНДЕКС (анхны жил = 100)", 1 + len(years))
     rows = [[t] + [res.r[t]["index"].get(y) for y in years] for t in res.tickers]
     h, e = s.table(["Компани"] + [str(y) for y in years], rows, [None] + ["n1"] * len(years))
     ch = LineChart()
@@ -326,7 +333,7 @@ def _trends(wb, res: Result):
     ch.set_categories(Reference(s.ws, min_col=2, max_col=1 + len(years), min_row=h))
     s.ws.add_chart(ch, f"A{s.row + 1}")
     s.row += 20
-    s.h2("ЦЭВЭР АШГИЙН МАРЖИНЫ ХЭЛБЭЛЗЭЛ (стандарт хазайлт)")
+    s.h2("ЦЭВЭР АШГИЙН МАРЖИНЫ ХЭЛБЭЛЗЭЛ (стандарт хазайлт)", 1 + len(years))
     rows = [[t, res.r[t]["margin_vol"]] for t in res.tickers]
     s.table(["Компани", "σ (нэгж хувь)"], rows, [None, "pct"])
     s.note("Тэгш, бага σ = тогтвортой ашигт ажиллагаа; өндөр σ = мөчлөгт, урьдчилан таамаглахад хэцүү.")
@@ -336,13 +343,13 @@ def _trends(wb, res: Result):
 def _latest(wb, res: Result):
     """Сүүлийн тайлангаас: хуримтлал (YTD), сүүлийн улирал, сүүлийн хагас жил — өмнөх үе ба өмнөх оны мөн үетэй, бүх компани зэрэгцээ."""
     from . import periods as P
-    s = Sheet(wb, "Сүүлийн үеийн харьцуулалт", [22, 10, 11, 11, 9, 8, 11, 11, 9, 11, 9, 8, 11, 11, 9, 11, 9], "2F5597")
+    s = Sheet(wb, "Сүүлийн үеийн харьцуулалт", [22, 11, 11, 11, 9, 10, 11, 11, 9, 11, 9, 10, 11, 11, 9, 11, 9], "2F5597")
     s.title("СҮҮЛИЙН ТАЙЛАНГИЙН ҮЕ — ХУРИМТЛАЛ, УЛИРАЛ, ХАГАС ЖИЛ (бүх компани зэрэгцээ)",
             "Тэрбум ₮. Хуримтлал = оны эхнээс сүүлийн тайлан хүртэл. Улирал/хагас жил = хуримтлагдсан тайлангийн зөрүү. "
             "Хоосон нүд = тооцоход хэрэгтэй тайлан (Q1, Q3 заавал биш) ирүүлээгүй; зохиож бөглөөгүй. Δ = өөрчлөлт, суурь ≤ 0 бол хоосон.")
-    heads = ["Компани", "Сүүлийн тайлан", "Хуримтлал", "Өмнөх оны мөн үе", "Δ", "Улирал",
-             "Улирал", "Өмнөх улирал", "Δ", "Өмнөх оны мөн улирал", "Δ", "Хагас жил",
-             "Хагас жил", "Өмнөх хагас жил", "Δ", "Өмнөх оны мөн хагас жил", "Δ"]
+    heads = ["Компани", "Сүүлийн тайлан", "Хуримтлал", "Өмнөх оны мөн үе", "Δ", "Улирал\n(үе)",
+             "Улирал\n(дүн)", "Өмнөх улирал", "Δ", "Өмнөх оны мөн улирал", "Δ", "Хагас жил\n(үе)",
+             "Хагас жил\n(дүн)", "Өмнөх хагас жил", "Δ", "Өмнөх оны мөн хагас жил", "Δ"]
     fm = [None, None, "bn", "bn", "pct", None, "bn", "bn", "pct", "bn", "pct", None, "bn", "bn", "pct", "bn", "pct"]
     bn = lambda v: None if v is None else v / 1e6          # noqa: E731
     for key, title in (("revenue", "Борлуулалтын орлого"), ("net_income", "Цэвэр ашиг")):
@@ -368,48 +375,64 @@ def _insights(wb, res: Result):
     I = res.insights
     if not I:
         return
-    s = Sheet(wb, "Онцгой үзүүлэлт", [22, 13, 12, 12, 12, 12, 12, 12, 12, 12, 30], "7030A0")
+    ncols = max(10, 4 + len(BRIDGE_ITEMS))
+    s = Sheet(wb, "Онцгой үзүүлэлт", [22, 13, 12, 12, 12, 12, 12, 12, 12, 30], "7030A0")
     s.title("ОНЦГОЙ ҮЗҮҮЛЭЛТҮҮД", "Тэрбум ₮ (өөрөөр заагаагүй бол). Бүгд тайлан, ханшийн түүхөөс тооцогдсон; хөрөнгө оруулалтын зөвлөгөө биш.")
     bn = lambda v: None if v is None else v / 1e6          # noqa: E731
 
-    s.h2("1. АШГИЙН ГҮҮР — сүүлийн тайлангийн хуримтлагдсан цэвэр ашиг өмнөх оны мөн үеэс яагаад өөрчлөгдсөн")
+    s.h2("1. АШГИЙН ГҮҮР — сүүлийн тайлангийн хуримтлагдсан цэвэр ашиг өмнөх оны мөн үеэс яагаад өөрчлөгдсөн", 4 + len(BRIDGE_ITEMS))
     rows = []
     for t in res.tickers:
         b = I["bridge"].get(t)
-        rows.append([t, None, None] + [None] * 8 if not b else
+        rows.append([t, None, None] + [None] * (len(BRIDGE_ITEMS) + 1) if not b else
                     [t, f"{b['label']} ↔ {b['base_label']}", bn(b["start"])] + [bn(b["steps"][k]) for k in BRIDGE_ITEMS] + [bn(b["end"])])
-    s.table(["Компани", "Үе", "Өмнөх ашиг"] + list(BRIDGE_ITEMS) + ["Одоогийн ашиг"], rows, [None, None] + ["bn"] * 9)
-    s.note("Эерэг = ашгийг нэмсэн, сөрөг = бууруулсан. «Бусад (цэвэр)» = бусад орлого/зардал, ханшийн зөрүү, хөрөнгө данснаас хассаны олз. Нийлбэр: өмнөх ашиг + нөлөөнүүд = одоогийн ашиг.", 11)
+    s.table(["Компани", "Үе", "Өмнөх ашиг"] + list(BRIDGE_ITEMS) + ["Одоогийн ашиг"], rows, [None, None] + ["bn"] * (len(BRIDGE_ITEMS) + 2))
+    s.note("Эерэг = ашгийг нэмсэн, сөрөг = бууруулсан. «Бусад (цэвэр)» = бусад орлого/зардал, ханшийн зөрүү, хөрөнгө данснаас хассаны олз, зогсоосон үйл ажиллагаа. Нийлбэр: өмнөх ашиг + нөлөөнүүд = одоогийн ашиг.", ncols)
 
-    s.h2("2. АШГИЙН ЦЭВЭР БАЙДАЛ — ашиг үндсэн үйл ажиллагаанаас уу, нэг удаагийн зүйлээс үү")
+    s.h2("2. АШГИЙН ЦЭВЭР БАЙДАЛ — ашиг үндсэн үйл ажиллагаанаас уу, нэг удаагийн зүйлээс үү", 7)
     rows = []
     for t in res.tickers:
         p = I["purity"].get(t)
         verdict = None
         if p:
             sh = p["share"]
-            verdict = ("ашиг үндсэн бус зүйлээс давамгайлж байна" if sh is not None and sh > 0.5 else
-                       "ашгийн зарим хэсэг нэг удаагийн" if sh is not None and sh > 0.2 else "ашиг үндсэн үйл ажиллагаанаас")
+            if p.get("loss") or p["pbt"] <= 0:
+                verdict = "алдагдалтай (тооцохгүй)"
+            elif sh is not None and sh > 0.5:
+                verdict = "ашиг үндсэн бус зүйлээс давамгайлж байна"
+            elif sh is not None and sh > 0.2:
+                verdict = "ашгийн зарим хэсэг нэг удаагийн"
+            else:
+                verdict = "ашиг үндсэн үйл ажиллагаанаас"
         rows.append([t, p and p["label"], p and bn(p["pbt"]), p and bn(p["non_core"]), p and bn(p["core"]), p and p["share"], verdict])
     s.table(["Компани", "Үе", "Татвар төлөхийн өмнөх ашиг", "Нэг удаагийн/бусад", "Үндсэн ашиг", "Нэг удаагийн хувь", "Дүгнэлт"],
             rows, [None, None, "bn", "bn", "bn", "pct"])
 
-    s.h2("3. ӨРИЙН ҮР ӨГӨӨЖ — хөрөнгийн өгөөж (ROA) ба зээлийн хүүний бодит түвшин (LTM)")
+    s.h2("3. ӨРИЙН ҮР ӨГӨӨЖ — хөрөнгийн өгөөж (ROA) ба зээлийн хүүний бодит түвшин (LTM)", 6)
     rows = []
     for t in res.tickers:
         d = I["debt"].get(t)
-        v = None if not d else ("зээлгүй" if d["debt_free"] else "өр ашиг нэмж байна" if d["spread"] > 0 else "өр ашгийг идэж байна")
+        if not d:
+            v = None
+        elif d["debt_free"]:
+            v = "зээлгүй"
+        elif d.get("no_fin_cost") or d["spread"] is None:
+            v = "хүүгийн зардал 0 — тайлан шалгах"
+        elif d["spread"] > 0:
+            v = "өр ашиг нэмж байна"
+        else:
+            v = "өр ашгийг идэж байна"
         rows.append([t, d and d["roa"], d and d["rate"], d and d["spread"], d and bn(d["debt"]), v])
-    s.table(["Компани", "ROA ( татвар, хүүгийн өмнөх)", "Зээлийн хүүний бодит түвшин", "Зөрүү", "Дундаж зээл (тэрбум ₮)", "Дүгнэлт"],
+    s.table(["Компани", "ROA (татвар, хүүгийн өмнөх)", "Зээлийн хүүний бодит түвшин", "Зөрүү", "Дундаж зээл (тэрбум ₮)", "Дүгнэлт"],
             rows, [None, "pct", "pct", "pct", "bn"])
-    s.note("Зээлийн хүүний бодит түвшин = санхүүгийн зардал ÷ дундаж (богино + урт хугацаат) зээл. Санхүүгийн зардалд зээлийн бус хүү орсон байж болох тул ойролцоо.", 11)
+    s.note("Зээлийн хүүний бодит түвшин = санхүүгийн зардал ÷ дундаж (богино + урт хугацаат) зээл. Санхүүгийн зардалд зээлийн бус хүү орсон байж болох тул ойролцоо.", ncols)
 
-    s.h2("4. ТОБИН Q — (зах зээлийн үнэлгээ + нийт өр) ÷ нийт хөрөнгө")
+    s.h2("4. ТОБИН Q — (зах зээлийн үнэлгээ + нийт өр) ÷ нийт хөрөнгө", 3)
     rows = [[t, I["tobin"].get(t), None if I["tobin"].get(t) is None else
              ("зах зээл хөрөнгөөс нь хямд үнэлж байна" if I["tobin"][t] < 1 else "хөрөнгөөс нь үнэтэй үнэлж байна")] for t in res.tickers]
     s.table(["Компани", "Тобин Q", "Дүгнэлт"], rows, [None, "x"])
 
-    s.h2("5. БҮТЭЭН БАЙГУУЛАЛТЫН ИНДЕКС — дуусаагүй барилга ÷ үндсэн хөрөнгө")
+    s.h2("5. БҮТЭЭН БАЙГУУЛАЛТЫН ИНДЕКС — дуусаагүй барилга ÷ үндсэн хөрөнгө", 7)
     rows = []
     for t in res.tickers:
         b = I["build"].get(t)
@@ -417,25 +440,26 @@ def _insights(wb, res: Result):
     s.table(["Компани", "Үе", "Дуусаагүй барилга", "Үндсэн хөрөнгө", "Индекс", "Өмнөх оны эцэс", "Дуусаагүй барилгын өөрчлөлт"],
             rows, [None, None, "bn", "bn", "pct", "pct", "bn"])
 
-    s.h2("6. АШИГ БА ХАНШИЙН ЗӨРҮҮ — ханш (сүүлийн 90 хоног) ба цэвэр ашиг (LTM YoY)")
+    s.h2("6. АШИГ БА ХАНШИЙН ЗӨРҮҮ — ханш (сүүлийн 90 хоног) ба цэвэр ашиг (YoY)", 6)
     rows = []
     for t in res.tickers:
         d = I["diverge"].get(t)
-        rows.append([t, d and d["price"], d and d["earn"], d and d["gap"], d and d["verdict"]])
-    s.table(["Компани", "Ханшийн өөрчлөлт", "Ашгийн өөрчлөлт", "Зөрүү (ханш − ашиг)", "Дүгнэлт"], rows, [None, "pct", "pct", "pct"])
-    s.note("Зөрүү +25pp-аас дээш = «ханш түрүүлсэн»; −25pp-аас доош = «ханш хоцорсон». Ашгийн суурь ≤ 0 бол хоосон.", 11)
+        rows.append([t, d and d["price"], d and d["earn"], d and d["gap"], d and d.get("basis"), d and d["verdict"]])
+    s.table(["Компани", "Ханшийн өөрчлөлт", "Ашгийн өөрчлөлт", "Зөрүү (ханш − ашиг)", "Суурь", "Дүгнэлт"],
+            rows, [None, "pct", "pct", "pct", None, None])
+    s.note("Зөрүү +25pp-аас дээш = «ханш түрүүлсэн»; −25pp-аас доош = «ханш хоцорсон». Ашгийн суурь ≤ 0 бол хоосон.", ncols)
 
     pc = I.get("pricecorr") or {}
     ts = pc.get("tickers") or []
     if ts:
-        s.h2("7. ХАНШИЙН КОРРЕЛЯЦИ — долоо хоногийн өгөөж, сүүлийн 52 долоо хоног")
+        s.h2("7. ХАНШИЙН КОРРЕЛЯЦИ — долоо хоногийн өгөөж, сүүлийн 52 долоо хоног", 1 + len(ts))
         rows = [[a] + [pc["corr"].get((a, b)) for b in ts] for a in ts]
         h, e = s.table([""] + ts, rows, [None] + ["n2"] * len(ts))
         s.ws.conditional_formatting.add(f"B{h + 1}:{get_column_letter(1 + len(ts))}{e}",
                                         ColorScaleRule(start_type="num", start_value=-0.6, start_color="63BE7B",
                                                        mid_type="num", mid_value=0, mid_color="FFFFFF", end_type="num", end_value=0.6, end_color="F8696B"))
-        s.note("Бага/сөрөг (ногоон) = хамт хөдөлдөггүй, багц төрөлжүүлэхэд тустай. Өндөр (улаан) = ижил чиглэлд хөдөлдөг.", 11)
-        s.h2("8. САЛБАРЫН ИНДЕКСТЭЙ ХАРЬЦУУЛАЛТ — бусад 7-гийн тэнцүү жинтэй дундаж (52 долоо хоног)")
+        s.note("Бага/сөрөг (ногоон) = хамт хөдөлдөггүй, багц төрөлжүүлэхэд тустай. Өндөр (улаан) = ижил чиглэлд хөдөлдөг.", ncols)
+        s.h2("8. САЛБАРЫН ИНДЕКСТЭЙ ХАРЬЦУУЛАЛТ — бусад 7-гийн тэнцүү жинтэй дундаж (52 долоо хоног)", 6)
         rows = []
         for t in ts:
             r = pc["rel"].get(t)
@@ -451,7 +475,7 @@ def _insights2(wb, res: Result):
     if not I:
         return
     T = res.tickers
-    s = Sheet(wb, "Онцгой үзүүлэлт 2", [22, 14, 14, 14, 14, 14, 14, 14, 14, 30], "7030A0")
+    s = Sheet(wb, "Онцгой үзүүлэлт 2", [22, 14, 14, 14, 14, 14, 14, 14, 14, 14, 30], "7030A0")
     s.title("ОНЦГОЙ ҮЗҮҮЛЭЛТ (2) — 17 нэмэлт үзүүлэлт",
             f"Тэрбум ₮ (өөрөөр заагаагүй бол). Хадгаламжийн хүү {res.assumptions.deposit_rate * 100:.0f}%, шаардах өгөөж "
             f"{res.assumptions.required_return * 100:.0f}% (inputs/assumptions.json). Хөрөнгө оруулалтын зөвлөгөө биш.")
@@ -459,10 +483,10 @@ def _insights2(wb, res: Result):
     row = lambda k, t, f: (lambda d: [t] + (f(d) if d else [None]))(I[k].get(t))   # noqa: E731
 
     def sec(n, title, heads, key, f, fm, note=None):
-        s.h2(f"{n}. {title}")
+        s.h2(f"{n}. {title}", len(heads))
         s.table(heads, [row(key, t, f) for t in T], fm)
         if note:
-            s.note(note, 10)
+            s.note(note, max(len(heads), 10))
 
     sec(1, "ТАЙЛАНГИЙН НАЙДВАРТАЙ БАЙДАЛ — Beneish M (хялбаршуулсан, мөнгөн урсгалгүй)",
         ["Компани", "Үе", "M", "Дүгнэлт", "Хуримтлал/хөрөнгө", "DSRI", "GMI", "AQI", "SGI", "Босго давсан"], "beneish",
@@ -470,7 +494,7 @@ def _insights2(wb, res: Result):
                    d["comp"]["AQI"], d["comp"]["SGI"], ", ".join(d["flags"]) or "—"], [None, None, "n2", None, "pct", "n2", "n2", "n2", "n2"],
         "M > −1.78 = ашгийг «гоёсон» байж болзошгүй (АНУ-ын загвар, Монголд зөвхөн харьцуулах зорилготой). Мөнгөн урсгалын тайлан байхгүй тул хуримтлалыг балансаар тооцсон.")
 
-    s.h2("2. ХУВЬЦААНД НОГДОХ ТАТАН БУУЛГАХ ӨРТӨГ — хөрөнгийн бүлэг бүрийг хасалттайгаар зарж өрөө төлсний дараа")
+    s.h2("2. ХУВЬЦААНД НОГДОХ ТАТАН БУУЛГАХ ӨРТӨГ — хөрөнгийн бүлэг бүрийг хасалттайгаар зарж өрөө төлсний дараа", 9)
     rows = []
     for t in T:
         d = I["liq"].get(t)
@@ -485,7 +509,7 @@ def _insights2(wb, res: Result):
         ["Компани", "Үе", "Жилийн ногдол ашиг", "Хуримтлагдсан ашиг", "Нөөцийн жил", "Ногдол ашгийн хамрах", "Төлөлтийн хувь"], "divres",
         lambda d: [d["label"], bn(d["dividend"]), bn(d["retained"]), d["years"], d["cover"], d["payout"]], [None, None, "bn", "bn", "n2", "x", "pct"])
 
-    s.h2("4. УЛИРЛЫН НӨЛӨӨТЭЙ ЖИЛИЙН АШГИЙН ТААМАГ — одоогийн хуримтлалыг түүхэн улирлын хуваарилалтаар жилчилсэн")
+    s.h2("4. УЛИРЛЫН НӨЛӨӨТЭЙ ЖИЛИЙН АШГИЙН ТААМАГ — одоогийн хуримтлалыг түүхэн улирлын хуваарилалтаар жилчилсэн", 11)
     rows = []
     for t in T:
         d = I["season"].get(t)
@@ -500,7 +524,7 @@ def _insights2(wb, res: Result):
         [None, "n2", "date", "n2", "pct", "int", "pct", "pct", "pct"])
 
     sec(6, "ҮЙЛ АЖИЛЛАГААНЫ ХӨШҮҮРГИЙН ЗЭРЭГ — EBIT-ийн % өөрчлөлт ÷ борлуулалтын % өөрчлөлт",
-        ["Компани", "LTM", "EBIT өөрчлөлт", "Борлуулалтын өөрчлөлт", "Түүхэн дундаж (жилийн)"], "dol",
+        ["Компани", "LTM / YTD", "EBIT өөрчлөлт", "Борлуулалтын өөрчлөлт", "Түүхэн дундаж (жилийн)"], "dol",
         lambda d: [d["ltm"]["dol"] if d.get("ltm") else None, d["ltm"]["d_ebit"] if d.get("ltm") else None,
                    d["ltm"]["d_rev"] if d.get("ltm") else None, d.get("hist")], [None, "n2", "pct", "pct", "n2"],
         "Борлуулалт 1% өөрчлөгдөхөд ашиг хэдэн хувиар хөдөлдөг. Өндөр = тогтмол зардал их. Борлуулалтын өөрчлөлт нь 0-д ойр үед тогтворгүй.")
@@ -525,7 +549,7 @@ def _insights2(wb, res: Result):
         lambda d: [d["label"], bn(d["nwc"]), bn(d["nwc_prev"]), d["intensity"], d["intensity_prev"], d["nwc_growth"], d["rev_growth"], d["per_extra"]],
         [None, None, "bn", "bn", "pct", "pct", "pct", "pct", "n2"])
 
-    s.h2("11. ТАЙЛАНГИЙН ДАРААХ ХАНШИЙН ХАРИУ — тайлан зарлагдсанаас ±14 хоногийн өгөөж, салбарын (бусад 7) дундажаас илүү/дутуу")
+    s.h2("11. ТАЙЛАНГИЙН ДАРААХ ХАНШИЙН ХАРИУ — тайлан зарлагдсанаас ±14 хоногийн өгөөж, салбарын (бусад 7) дунджаас илүү/дутуу", 7)
     rows = []
     for t in T:
         d = I["reaction"].get(t)
@@ -537,7 +561,7 @@ def _insights2(wb, res: Result):
             [None, "int", "pct", "pct", None, "pct", "pct"])
     s.note("Тайлан зарлагдсан огноо тодорхойгүй бол үеийн дараах хуулийн хугацаагаар тооцоолсон. Жижиг түүвэр тул чиг хандлага гэж үз.", 10)
 
-    s.h2("12. ЗАРДЛЫН «НААЛДАМХАЙ» БАЙДАЛ — борлуулалт өсөхөд ба буурахад зардлын хариу")
+    s.h2("12. ЗАРДЛЫН «НААЛДАМХАЙ» БАЙДАЛ — борлуулалт өсөхөд ба буурахад зардлын хариу", 7)
     rows = []
     for t in T:
         d = I["sticky"].get(t)
@@ -551,7 +575,7 @@ def _insights2(wb, res: Result):
         lambda d: [bn(d["pbt"]), bn(d["tax"]), d["effective"], d["statutory"], d["gap"], bn(d["diff"])], [None, "bn", "bn", "pct", "pct", "pct", "bn"],
         "Хуулийн хувь = ААНОАТ 10% (6 тэрбум ₮ хүртэл), 25% (давсан хэсэг). Сөрөг зөрүү = хуулиас бага татвар төлсөн.")
 
-    s.h2("14. БОГИНО ХУГАЦААТ ӨРИЙН ХАНА")
+    s.h2("14. БОГИНО ХУГАЦААТ ӨРИЙН ХАНА", 7)
     rows = []
     for t in T:
         d = I["wall"].get(t)
@@ -585,7 +609,7 @@ def _breakdown(wb, res: Result):
              "(-) Татвар ба бусад", "Цэвэр ашиг"]
     rows = [[t] + [(res.r[t]["breakdown"] or {}).get(n) for n in names] for t in res.tickers]
     s.table(["Компани"] + names, rows, [None] + ["bn"] * len(names))
-    s.h2("ОРЛОГЫН ХУВИЙН ХУВААРИЛАЛТ")
+    s.h2("ОРЛОГЫН ХУВИЙН ХУВААРИЛАЛТ", 7)
     rows = []
     for t in res.tickers:
         b = res.r[t]["breakdown"]
@@ -595,9 +619,9 @@ def _breakdown(wb, res: Result):
 
 # ------------------------------------------------------------------ Эрсдэл
 def _risk(wb, res: Result):
-    s = Sheet(wb, "Эрсдэл", [14, 14, 14, 14, 14, 14, 14, 30, 30], "C00000")
+    s = Sheet(wb, "Эрсдэл", [14, 14, 14, 14, 14, 14, 14, 14, 14, 30], "C00000")
     s.title("ЭРСДЭЛ БА ЧАНАР")
-    s.h2("1. ALTMAN Z-SCORE — ТАТАН БУУГДАХ ЭРСДЭЛ")
+    s.h2("1. ALTMAN Z-SCORE — ТАТАН БУУГДАХ ЭРСДЭЛ", 8)
     s.note("Z = 1.2·X1 + 1.4·X2 + 3.3·X3 + 0.6·X4 + 1.0·X5. X1 = Ажлын капитал/Хөрөнгө, X2 = Өмч/Хөрөнгө, X3 = EBIT/Хөрөнгө, "
            "X4 = Зах зээлийн үнэлгээ/Өр, X5 = Орлого/Хөрөнгө. Босго: >2.99 аюулгүй, 1.81–2.99 сэрэмжлэх, <1.81 эрсдэлтэй (АНУ-ын "
            "олон нийтийн компанид тохируулсан тул Монголд зөвхөн харьцуулах зорилготой).", 9, 45)
@@ -606,7 +630,7 @@ def _risk(wb, res: Result):
         z = res.r[t]["altman"]
         rows.append([t] + (z["x"] + [z["z"], z["zone"]] if z else [None] * 5 + [None, "тооцох өгөгдөл дутуу"]))
     s.table(["Компани", "X1", "X2", "X3", "X4", "X5", "Z-Score", "Бүс"], rows, [None] + ["n2"] * 6)
-    s.h2("2. PIOTROSKI F — ТАЙЛАНГИЙН ЧАНАР (7 шалгуур; мөнгөн урсгалын тайлан нэгтгэлд байхгүй тул 2 шалгуур орхигдсон)")
+    s.h2("2. PIOTROSKI F — ТАЙЛАНГИЙН ЧАНАР (7 шалгуур; мөнгөн урсгалын тайлан нэгтгэлд байхгүй тул 2 шалгуур орхигдсон)", 10)
     names = ["ROA > 0", "ROA өссөн", "Өр/Хөрөнгө буурсан", "Эргэлтийн хөрөнгийн харьцаа өссөн", "Хувьцаа нэмэгдээгүй",
              "Нийт ашгийн маржин өссөн", "Хөрөнгийн эргэлт өссөн"]
     rows = []
@@ -616,7 +640,7 @@ def _risk(wb, res: Result):
         rows.append([t] + [("✔" if got.get(n) else "✘") if got.get(n) is not None else "—" for n in names]
                     + ([f"{p['score']}/{p['of']}", p["zone"]] if p else ["—", "тооцох өгөгдөл дутуу"]))
     s.table(["Компани"] + names + ["Оноо", "Үнэлгээ"], rows)
-    s.h2("3. ХҮҮГИЙН МЭДРЭМЖ — санхүүгийн зардал ×1, ×1.5, ×2, ×3 болбол цэвэр ашиг (тэрбум ₮, татварын хамгаалалтгүй)")
+    s.h2("3. ХҮҮГИЙН МЭДРЭМЖ — санхүүгийн зардал ×1, ×1.5, ×2, ×3 болбол цэвэр ашиг (тэрбум ₮, татварын хамгаалалтгүй)", 8)
     rows = []
     for t in res.tickers:
         x = res.r[t]["sens"]
@@ -624,7 +648,7 @@ def _risk(wb, res: Result):
                            if x else [None] * 6 + ["—"]))
     s.table(["Компани", "Санх. зардал", "ЦА ×1", "ЦА ×1.5", "ЦА ×2", "ЦА ×3", "Өөрчлөлт ×3", "Тайлбар"], rows,
             [None, "bn", "bn", "bn", "bn", "bn", "pct"])
-    s.h2("4. ЭВЦЭЛДЭХ ОРЛОГО — орлогын аюулгүй зай")
+    s.h2("4. ЭВЦЭЛДЭХ ОРЛОГО — орлогын аюулгүй зай", 7)
     s.note("Эвцэлдэх орлого = (Борлуулалт-маркетинг + Ерөнхий удирдлага + Санхүүгийн зардал) ÷ Нийт ашгийн маржин. "
            "Аюулгүйн зай = (Орлого − Эвцэлдэх)/Орлого.", 9)
     rows = []
@@ -634,7 +658,7 @@ def _risk(wb, res: Result):
                             b["revenue"] / 1e6, b["safety"], b["note"]] if b else [None] * 5 + ["—"]))
     s.table(["Компани", "Нийт ашгийн\nмаржин", "Тогтмол зардал\n(тэрбум)", "Эвцэлдэх\nорлого (тэрбум)", "Орлого\n(тэрбум)",
              "Аюулгүйн зай", "Тайлбар"], rows, [None, "pct", "bn", "bn", "bn", "pct"])
-    s.h2(f"5. АРИЛЖААНЫ ХӨРВӨХ ЧАДВАР — сүүлийн {res.assumptions.liquidity_window_days} хоног")
+    s.h2(f"5. АРИЛЖААНЫ ХӨРВӨХ ЧАДВАР — сүүлийн {res.assumptions.liquidity_window_days} хоног", 5)
     rows = []
     for t in res.tickers:
         q = res.r[t]["liquidity"]
@@ -645,7 +669,7 @@ def _risk(wb, res: Result):
 
 # ------------------------------------------------------------------ Үнэлгээ
 def _valuation(wb, res: Result):
-    s = Sheet(wb, "Үнэлгээ", [10] + [14] * 14, "548235")
+    s = Sheet(wb, "Үнэлгээ", [10] + [14] * 13, "548235")
     s.title("ҮНЭЛГЭЭНИЙ ҮЗҮҮЛЭГЧ, EV/EBIT",
             "EPS = LTM цэвэр ашиг ÷ хувьцаа; BVPS = эздийн өмч ÷ хувьцаа. EV = Зах зээлийн үнэлгээ + Хүүтэй өр − Мөнгө. "
             "EV/EBIT нь өрийг тооцдог тул өрийн түвшин өндөр компанид P/E-ээс бодит. Нэгж: тэрбум ₮ (өөрөөр заагаагүй бол).")
@@ -664,8 +688,9 @@ def _valuation(wb, res: Result):
              "Мөнгө", "EV", "EBIT (LTM)", "EV/EBIT", "Суурь"], rows,
             [None, "n2", "int", "n2", "n2", "n1", "n2", "bn", "bn", "bn", "bn", "bn", "n1"])
 
-    s.h2("ПИТЕР ЛИНЧИЙН ҮНЭЛГЭЭ — PEG БА PEGY")
+    s.h2("ПИТЕР ЛИНЧИЙН ҮНЭЛГЭЭ — PEG БА PEGY", 8)
     s.note("PEG = P/E ÷ (Ашгийн өсөлт × 100). PEGY = P/E ÷ ((Ашгийн өсөлт + Ногдлын өгөөж) × 100). "
+           "Ашгийн өсөлт (g) = сүүлийн 3–5 жилийн цэвэр ашгийн CAGR. "
            "Линчийн дүрэм: PEGY < 1.0 бол нарийвчлан судлах, = 1.0 бол тэнцвэртэй, > 1.0 бол хэт өндөр үнэтэй байж мэднэ. "
            "P/E ≤ 0 эсвэл өсөлт (+ ногдол) ≤ 0 бол тооцохгүй.", 12)
     lrows = []
@@ -676,13 +701,13 @@ def _valuation(wb, res: Result):
             continue
         tot = None if v.earnings_growth is None else v.earnings_growth + (v.div_yield or 0.0)
         lrows.append([t, v.pe, v.earnings_growth, v.div_yield, tot, v.peg, v.pegy, v.lynch_verdict])
-    s.table(["Компани", "P/E", "Ашгийн өсөлт\n(g)", "Ногдлын өгөөж\n(d)", "Нийт\n(g + d)", "PEG", "PEGY",
+    s.table(["Компани", "P/E", "Ашгийн өсөлт\n(CAGR 3–5ж)", "Ногдлын өгөөж\n(d)", "Нийт\n(g + d)", "PEG", "PEGY",
              "Линчийн\nдүгнэлт"], lrows,
             [None, "n1", "pct", "pct", "pct", "n2", "n2", None], fills={7: LYNCH_FILL})
 
 
 def _graham(wb, res: Result):
-    s = Sheet(wb, "Graham ба ногдол", [10] + [14] * 14, "548235")
+    s = Sheet(wb, "Graham ба ногдол", [10] + [14] * 12, "548235")
     s.title("GRAHAM NUMBER БА НОГДОЛ АШИГ — ХАМТАД НЬ",
             f"Graham Number = √(22.5 × EPS × BVPS). Graham зах = (Graham − Ханш)/Graham. Ногдлын өгөөж = Ногдол ÷ Ханш; "
             f"хадгаламж {res.assumptions.deposit_rate:.0%}-тай зөрүү. Бодит үнэлгээ = Graham × (1 + зөрүү); Бодит хямдрал = 1 − Ханш/Бодит үнэлгээ. "
@@ -699,7 +724,7 @@ def _graham(wb, res: Result):
              "Хөрвөх чадварын\nэрсдэл"], rows,
             [None, "n2", "n2", "n2", "n2", "pct", "n2", "pct", "pct", "n2", "pct"], fills={12: RATING_FILL})
     s.ws.column_dimensions["L"].width = 36
-    s.h2(f"{res.assumptions.target_yield:.0%}-ИЙН ОГТ ӨГӨӨЖӨӨР ШАЛГАХ")
+    s.h2(f"{res.assumptions.target_yield:.0%}-ИЙН ШААРДАХ ӨГӨӨЖӨӨР ШАЛГАХ", 6)
     s.note("Шаардах өгөөжид хүрэх ханш = Ногдол ÷ шаардах өгөөж. Үржүүлэгч = Graham Number ÷ тэр ханш: 1-ээс хамаагүй их бол "
            "Graham Number нь зөвхөн хөрөнгийн үнээр (мөнгөн урсгалаар биш) хямд гэсэн үг.", 12)
     rows = []
@@ -714,16 +739,16 @@ def _valuation2(wb, res: Result):
     s = Sheet(wb, "Үнэлгээ 2.0", [12, 18, 14, 14, 14, 14, 14, 14, 14], "548235")
     s.title("ХЯМДРАЛЫН НЭГДСЭН ОНОО, BCG МАТРИЦ, КОРРЕЛЯЦИ")
     a = res.assumptions
-    s.h2("1. ХЯМДРАЛЫН НЭГДСЭН ОНОО (0–100)")
+    s.h2("1. ХЯМДРАЛЫН НЭГДСЭН ОНОО (0–100)", 7)
     s.note(f"Graham зах {a.w_graham:.0%} + Ногдол vs хадгаламж {a.w_dividend:.0%} + P/E-ийн урвуу {a.w_pe:.0%} + P/B-ийн урвуу {a.w_pb:.0%}. "
            "Ганц шалгуурын сул талыг бусад нь нөхнө. Босгыг `inputs/assumptions.json`-д өөрчилнө.", 9)
     items = sorted(((t, res.r[t]["cheap"]) for t in res.tickers if res.r[t]["cheap"]), key=lambda x: -x[1]["total"])
     rows = [[i + 1, t, c["total"], c["graham"], c["dividend"], c["pe"], c["pb"]] for i, (t, c) in enumerate(items)]
     s.table(["Эрэмбэ", "Компани", "Нэгдсэн\nоноо /100", "Graham\nхэсэг", "Ногдол\nхэсэг", "P/E\nхэсэг", "P/B\nхэсэг"], rows,
             [None, None, "pts", "pts", "pts", "pts", "pts"])
-    s.h2("2. BCG МАТРИЦ — ХЭМЖЭЭ (зах зээлийн үнэлгээ) vs ӨСӨЛТ (орлогын CAGR)")
+    s.h2("2. BCG МАТРИЦ — ХЭМЖЭЭ (зах зээлийн үнэлгээ) vs ӨСӨЛТ (орлогын CAGR)", 4)
     if res.bcg:
-        s.note(f"Дундаж зах зээлийн үнэлгээ {res.bcg['_mean_cap'] / 1e6:,.1f} тэрбум ₮, дундаж CAGR {res.bcg['_mean_growth']:.1%}. "
+        s.note(f"Медиан зах зээлийн үнэлгээ {res.bcg['_mean_cap'] / 1e6:,.1f} тэрбум ₮, медиан CAGR {res.bcg['_mean_growth']:.1%}. "
                "БУХ = том ба хурдан өсдөг; ОДОД = жижиг ба хурдан өсдөг; МӨНГӨН ҮНЭЭ = том ба удаан өсдөг; "
                "АСУУЛТЫН ТЭМДЭГ = жижиг ба удаан өсдөг.", 9)
     rows = []
@@ -750,7 +775,7 @@ def _valuation2(wb, res: Result):
     sc.y_axis.number_format = "0%"
     s.ws.add_chart(sc, f"H{h}")
     s.row = max(s.row, h + 20)
-    s.h2("3. ОРЛОГЫН ӨСӨЛТИЙН КОРРЕЛЯЦИ — компаниуд хоорондоо хэр хамаарах вэ")
+    s.h2("3. ОРЛОГЫН ӨСӨЛТИЙН КОРРЕЛЯЦИ — компаниуд хоорондоо хэр хамаарах вэ", 1 + len(res.tickers))
     s.note("Давхцсан ≥3 жилтэй хосыг тооцно; '—' = хангалттай өгөгдөл байхгүй. 1-д ойр = ижил чиглэлд хөдөлдөг (диверсификаци сул).", 9)
     rows = [[t] + [res.corr.get((t, u)) for u in res.tickers] for t in res.tickers]
     s.table(["Компани"] + res.tickers, rows, [None] + ["n2"] * len(res.tickers))
@@ -758,7 +783,7 @@ def _valuation2(wb, res: Result):
 
 # ------------------------------------------------------------------ Эзэмшил
 def _ownership(wb, res: Result):
-    s = Sheet(wb, "Эзэмшил", [10, 14, 14, 14, 16, 14, 14, 14, 60], "7030A0")
+    s = Sheet(wb, "Эзэмшил", [10, 12, 14, 12, 14, 16, 12, 12, 12, 55], "7030A0")
     s.title("ХУВЬЦААНЫ ЭЗЭМШЛИЙН БҮТЭЦ, ТӨВЛӨРӨЛ",
             "≥5% эзэмшигчид (стратегийн) ба <5% эзэмшигчид (чөлөөт эргэлт). Хөрвөх чадварын эрсдэл: ӨНДӨР — чөлөөт эргэлт <10% эсвэл "
             "том эзэмшигч дунджаар ≥50% эсвэл жижиг эзэмшигч <1,000; БАГА — чөлөөт эргэлт ≥25% ба жижиг эзэмшигч ≥5,000; бусад нь ДУНД.")
@@ -772,14 +797,12 @@ def _ownership(wb, res: Result):
     s.table(["Компани", "Огноо", "Нийт хувьцаа", "≥5%\nэзэмшигч", "≥5%\nэзлэх хувь", "Дундаж хувь\n(нэг том\nэзэмшигч)",
              "<5%\nэзэмшигч", "Чөлөөт\nэргэлт", "Эрсдэл", "Шалтгаан"], rows,
             [None, "date", "int", "int", "pct", "pct", "int", "pct"], fills={8: RATING_FILL})
-    s.ws.column_dimensions["I"].width = 12
-    s.ws.column_dimensions["J"].width = 60
 
 
 # ------------------------------------------------------------------ Прогноз
 def _forecast(wb, res: Result):
     y = res.target_year
-    s = Sheet(wb, "ЦА прогноз", [10, 10, 14, 14, 14, 14, 14, 14, 14, 14], "BF8F00")
+    s = Sheet(wb, "ЦА прогноз", [10, 10, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12], "BF8F00")
     s.title(f"ЦЭВЭР АШГИЙН ПРОГНОЗ {y} (БҮХ ЖИЛИЙН ТҮҮХЭН ӨГӨГДЛӨӨР, тэрбум ₮)",
             "А: эерэг цэвэр ашигтай жилүүдээр ln(ЦА)–он регресс. Б: ln(Орлого) регресс × сүүлийн жилийн маржин. В: ln(Орлого) регресс × түүхэн "
             "дундаж маржин. Голч = боломжит аргуудын медиан. 2-р хагас жил = Голч × 50% (улирлын задаргаа байхгүй тул жигд). "
@@ -799,7 +822,7 @@ def _forecast(wb, res: Result):
 
 # ------------------------------------------------------------------ Техник
 def _technical(wb, res: Result):
-    s = Sheet(wb, "Техник", [10, 12, 12, 11, 9, 9, 9, 8, 10, 10, 10, 12, 12, 12, 12, 12, 24, 9, 9, 9], "ED7D31")
+    s = Sheet(wb, "Техник", [10, 12, 12, 11, 9, 9, 9, 10, 10, 10, 10, 12, 12, 12, 12, 12, 24, 9, 9, 9], "ED7D31")
     s.title("ТЕХНИК ШИНЖИЛГЭЭ — НЭГТГЭЛ",
             "MA 7/29/99, RSI(14), MACD(12,26,9), Bollinger(20,2), Gann HiLo(3), BJ HEMA (Heiken Ashi EMA 5/9/21), тулгуур/эсэргүүцэл, "
             "BOS/CHoCH, Wyckoff үе (ойролцоо эвристик). Магадлал нь дохионы тооноос гаргасан ойролцоо жин, статистик баталгаагүй.")
