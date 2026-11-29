@@ -37,6 +37,16 @@ def _close_on_or_before(bars: list[Bar], day: date) -> Optional[float]:
     return best
 
 
+def _parse_filed_date(raw: Optional[str]) -> Optional[date]:
+    if not raw:
+        return None
+    s = raw.strip()[:10].replace(".", "-").replace("/", "-")
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
 # ------------------------------------------------------------------ 1. Тайлангийн найдвартай байдлын индекс (Beneish-ийн хялбаршуулсан)
 def beneish(c: Company) -> Optional[dict]:
     r = c.latest
@@ -52,6 +62,7 @@ def beneish(c: Company) -> Optional[dict]:
         ca, ca0 = v(r, "total_ca"), v(p, "total_ca")
         ppe, ppe0 = v(r, "ppe"), v(p, "ppe")
         tl, tl0 = v(r, "total_liabilities"), v(p, "total_liabilities")
+        eq, eq0 = v(r, "total_equity"), v(p, "total_equity")
         cl, cl0 = v(r, "total_stl"), v(p, "total_stl")
         cash, cash0 = v(r, "cash"), v(p, "cash")
         stl, stl0 = v(r, "st_loan"), v(p, "st_loan")
@@ -60,25 +71,47 @@ def beneish(c: Company) -> Optional[dict]:
     except Exception:
         return None
     need = (rev, rev0, gp, gp0, ta, ta0, ca, ca0, tl, tl0, cl, cl0)
-    if any(x is None for x in need) or not all((rev, rev0, ta, ta0)):
+    if any(x is None for x in need) or not all((rev > 0, rev0 > 0, ta > 0, ta0 > 0)):
         return None
+    # Баланс тэнцээгүй тайлан дээр Beneish M гажууд тоо гаргахаас сэргийлнэ
+    if eq is not None and abs(ta - (tl + eq)) / ta > 0.02:
+        return None
+    if eq0 is not None and abs(ta0 - (tl0 + eq0)) / ta0 > 0.02:
+        return None
+
     ppe, ppe0, rec, rec0 = _g(ppe), _g(ppe0), _g(rec), _g(rec0)
     gm, gm0 = gp / rev, gp0 / rev0
+    aq1 = max(0.0, 1.0 - (ca + ppe) / ta)
+    aq0 = max(0.0, 1.0 - (ca0 + ppe0) / ta0)
+    if aq0 < 1e-4:
+        aqi = 1.0 if aq1 < 1e-4 else None
+    else:
+        aqi = aq1 / aq0
+
     comp = {
-        "DSRI": div(rec / rev, rec0 / rev0) if rec0 else 1.0,
-        "GMI": div(gm0, gm) if gm > 0 else None,
-        "AQI": div(1 - (ca + ppe) / ta, 1 - (ca0 + ppe0) / ta0),
+        "DSRI": div(rec / rev, rec0 / rev0) if rec0 > 0 else 1.0,
+        "GMI": div(gm0, gm) if (gm > 0 and gm0 > 0) else None,
+        "AQI": aqi,
         "SGI": rev / rev0,
-        "SGAI": div(sga / rev, sga0 / rev0) if sga0 else 1.0,
-        "LVGI": div(tl / ta, tl0 / ta0),
+        "SGAI": div(sga / rev, sga0 / rev0) if sga0 > 0 else 1.0,
+        "LVGI": div(tl / ta, tl0 / ta0) if tl0 > 0 else 1.0,
     }
     if any(x is None for x in comp.values()):
         return None
     d_ca, d_cash = ca - ca0, _g(cash) - _g(cash0)
     d_cl, d_std, d_tax = cl - cl0, _g(stl) - _g(stl0), _g(tx) - _g(tx0)
     tata = ((d_ca - d_cash) - (d_cl - d_std - d_tax)) / ta               # балансын аргаар тооцсон хуримтлал (мөнгөн урсгалын тайланг ашиглаагүй)
-    m = (-4.84 + 0.920 * comp["DSRI"] + 0.528 * comp["GMI"] + 0.404 * comp["AQI"] + 0.892 * comp["SGI"] + 0.115 * 1.0
-         - 0.172 * comp["SGAI"] + 4.679 * tata - 0.327 * comp["LVGI"])
+    m = (
+        -4.84
+        + 0.920 * comp["DSRI"]
+        + 0.528 * comp["GMI"]
+        + 0.404 * comp["AQI"]
+        + 0.892 * comp["SGI"]
+        + 0.115 * 1.0
+        - 0.172 * comp["SGAI"]
+        + 4.679 * tata
+        - 0.327 * comp["LVGI"]
+    )
     verdict = "анхаарах" if m > -1.78 else "хэвийн"
     flags = [k for k, lim in (("DSRI", 1.3), ("GMI", 1.2), ("AQI", 1.25), ("SGI", 1.5), ("LVGI", 1.2)) if comp[k] > lim]
     return {"label": r.period.label, "base_label": p.period.label, "m": m, "verdict": verdict, "tata": tata, "comp": comp, "flags": flags}
@@ -108,7 +141,7 @@ def dividend_reserve(c: Company, dps: Optional[float], shares: Optional[float]) 
     ni, _ = c.flow(r, "net_income")
     years = None if ret is None or ret <= 0 else ret / total
     return {"label": r.period.label, "dividend": total, "retained": ret, "years": years,
-            "cover": None if ni is None else ni / total, "payout": None if not ni or ni <= 0 else total / ni}
+            "cover": None if not ni or ni <= 0 else ni / total, "payout": None if not ni or ni <= 0 else total / ni}
 
 
 # ------------------------------------------------------------------ 4. Улирлын нөлөөг тооцсон жилийн таамаг
@@ -120,24 +153,28 @@ def seasonal_forecast(c: Company) -> Optional[dict]:
     cur = c.v(r, key)
     if cur is None:
         return None
+    prev = c.find(r.period.year - 1, 12)
+    prev_fy = c.v(prev, key) if prev else None
     if r.months == 12:
         return {"label": r.period.label, "ytd": cur, "done": True, "forecast": cur, "low": cur, "high": cur, "share": 1.0, "n": 0,
-                "naive": cur, "prev_fy": c.v(c.find(r.period.year - 1, 12), key) if c.find(r.period.year - 1, 12) else None}
+                "naive": cur, "prev_fy": prev_fy}
+    min_share = 0.05 if r.months == 3 else 0.15
     shares = []
     for y in range(r.period.year - 8, r.period.year):
         a, f = c.find(y, r.months), c.find(y, 12)
         if a and f:
             x, z = c.v(a, key), c.v(f, key)
             if x is not None and z is not None and z > 0 and x > 0:
-                shares.append(x / z)
+                s = x / z
+                if min_share <= s <= 1.25:
+                    shares.append(s)
     if len(shares) < 2 or cur <= 0:
         return {"label": r.period.label, "ytd": cur, "done": False, "forecast": None, "low": None, "high": None, "share": None,
-                "n": len(shares), "naive": cur * 12 / r.months, "prev_fy": None,
+                "n": len(shares), "naive": cur * 12 / r.months, "prev_fy": prev_fy,
                 "note": "алдагдалтай" if cur <= 0 else "түүхэн улирлын нөлөөг тооцох өгөгдөл (≥2 жил) дутуу"}
-    mean = sum(shares) / len(shares)
-    prev = c.find(r.period.year - 1, 12)
-    return {"label": r.period.label, "ytd": cur, "done": False, "forecast": cur / mean, "low": cur / max(shares), "high": cur / min(shares),
-            "share": mean, "n": len(shares), "naive": cur * 12 / r.months, "prev_fy": c.v(prev, key) if prev else None}
+    med = statistics.median(shares)
+    return {"label": r.period.label, "ytd": cur, "done": False, "forecast": cur / med, "low": cur / max(shares), "high": cur / min(shares),
+            "share": med, "n": len(shares), "naive": cur * 12 / r.months, "prev_fy": prev_fy}
 
 
 # ------------------------------------------------------------------ 5. Оргилоос буурсан хэмжээ ("усан доор")
@@ -175,6 +212,10 @@ def op_leverage(c: Company) -> Optional[dict]:
     if p is not None:
         e1, e0 = _ebit_ltm(c, r), _ebit_ltm(c, p)
         r1, r0 = c.ltm(r, "revenue"), c.ltm(p, "revenue")
+        if None in (e1, e0, r1, r0):
+            # Өмнөх оны LTM дутуу бол ижил үеийн хуримтлагдсан (YTD YoY) дүнгээр тооцно
+            e1, e0 = c.ebit(r), c.ebit(p)
+            r1, r0 = c.v(r, "revenue"), c.v(p, "revenue")
         if None not in (e1, e0, r1, r0) and e0 > 0 and r0 > 0 and abs(r1 / r0 - 1) >= 0.02:
             out["ltm"] = {"dol": (e1 / e0 - 1) / (r1 / r0 - 1), "d_ebit": e1 / e0 - 1, "d_rev": r1 / r0 - 1}
     fys = sorted(c.annual(), key=lambda x: x.period.year)
@@ -227,8 +268,11 @@ def implied_growth(c: Company, market_cap: Optional[float], req: float) -> Optio
     actual, span = None, None
     if len(fys) >= 2:
         b = fys[-1]
-        a = next((x for x in fys if x.period.year == b.period.year - 3), None) or next(
-            (x for x in fys if x.period.year == b.period.year - 2), None) or next((x for x in fys if x.period.year == b.period.year - 1), None)
+        # Хамгийн багадаа 2 жилийн (3 → 4 → 5 → 2 жил) CAGR сонгоно; 1 жилийн савлагааг CAGR гэж авахгүй
+        a = next((x for k in (3, 4, 5, 2) for x in fys if x.period.year == b.period.year - k), None)
+        if a is None:
+            older = [x for x in fys[:-1] if b.period.year - x.period.year >= 2]
+            a = older[-1] if older else None
         if a is not None:
             span = b.period.year - a.period.year
             actual = (c.v(b, "net_income") / c.v(a, "net_income")) ** (1 / span) - 1
@@ -251,6 +295,8 @@ def sustainable_growth(c: Company, dps: Optional[float], shares: Optional[float]
     p = c.prev_same(r)
     r1 = c.ltm(r, "revenue")
     r0 = c.ltm(p, "revenue") if p else None
+    if (not r1 or not r0 or r0 <= 0) and p is not None:
+        r1, r0 = c.v(r, "revenue"), c.v(p, "revenue")
     act = None if not r1 or not r0 or r0 <= 0 else r1 / r0 - 1
     return {"roe": roe, "payout": payout, "sustainable": sus, "actual": act, "gap": None if sus is None or act is None else act - sus}
 
@@ -265,13 +311,22 @@ def working_capital(c: Company) -> Optional[dict]:
     p = c.prev_same(r) if r else None
     if r is None or p is None:
         return None
-    rev1, rev0 = c.ltm(r, "revenue"), c.ltm(p, "revenue")
-    if not rev1 or not rev0 or rev0 <= 0:
+    ltm1, ltm0 = c.ltm(r, "revenue"), c.ltm(p, "revenue")
+    rev1, _ = c.flow(r, "revenue")
+    rev0, _ = c.flow(p, "revenue")
+    if not rev1 or not rev0 or rev1 <= 0 or rev0 <= 0:
         return None
+    if ltm1 and ltm0 and ltm0 > 0:
+        rev_growth = ltm1 / ltm0 - 1
+        d_rev = ltm1 - ltm0
+    else:
+        y1, y0 = c.v(r, "revenue"), c.v(p, "revenue")
+        rev_growth = None if not y1 or not y0 or y0 <= 0 else y1 / y0 - 1
+        d_rev = rev1 - rev0
     n1, n0 = _nwc(c, r), _nwc(c, p)
     return {"label": r.period.label, "nwc": n1, "nwc_prev": n0, "intensity": n1 / rev1, "intensity_prev": n0 / rev0,
-            "nwc_growth": None if n0 <= 0 else n1 / n0 - 1, "rev_growth": rev1 / rev0 - 1,
-            "per_extra": (n1 - n0) / (rev1 - rev0) if rev1 - rev0 > 0 else None}
+            "nwc_growth": None if n0 <= 0 else n1 / n0 - 1, "rev_growth": rev_growth,
+            "per_extra": (n1 - n0) / d_rev if d_rev > 0 else None}
 
 
 # ------------------------------------------------------------------ 11. Тайлангийн дараах ханшийн хариу
@@ -289,11 +344,7 @@ def earnings_reaction(c: Company, prices: dict[str, list[Bar]], window: int = 14
     for r in c.reports[-last_n * 2:]:
         if not r.period.year:
             continue
-        filed = None
-        try:
-            filed = date.fromisoformat(r.filed) if r.filed else None
-        except ValueError:
-            filed = None
+        filed = _parse_filed_date(r.filed)
         day, est = (filed, False) if filed else (_est_event_day(r), True)
         start = day - timedelta(days=1 if filed else window)
         end = day + timedelta(days=window)
@@ -323,20 +374,25 @@ def earnings_reaction(c: Company, prices: dict[str, list[Bar]], window: int = 14
             "last": events[-1]}
 
 
-# ------------------------------------------------------------------ 12/17. Үеийн цуваа (улирал → хагас жил → жил)
+# ------------------------------------------------------------------ 12/17. Үеийн цуваа (хагас жил → жил → улирал; YoY харьцуулалтын тоогоор)
 def _series(c: Company) -> tuple[str, list[tuple[P.Per, dict]]]:
-    best = ("year", [])
-    for kind in ("quarter", "half", "year"):
+    best_key = (-1, -1, -1)
+    best: tuple[str, list[tuple[P.Per, dict]]] = ("year", [])
+    for kind in ("half", "year", "quarter"):
         rows = []
         for p in sorted(P.periods_with_data({"x": c}, kind, "revenue"), key=lambda q: (q.year, q.n)):
             d = {k: P.value(c, p, k) for k in ("revenue", "net_income", "cogs", "selling_exp", "admin_exp")}
             dy = {k: P.value(c, p.yoy(), k) for k in d}
             if d["revenue"] is not None:
                 rows.append((p, {"cur": d, "py": dy}))
-        if len(rows) >= 4:
-            return kind, rows[-12:]
-        if len(rows) > len(best[1]):
-            best = (kind, rows[-12:])
+        tail = rows[-12:]
+        n_yoy = sum(1 for _, d in tail if d["cur"]["net_income"] is not None and d["py"]["net_income"] is not None)
+        if n_yoy >= 4:
+            return kind, tail
+        key = (n_yoy, len(tail), 1 if kind == "half" else 0)
+        if key > best_key:
+            best_key = key
+            best = (kind, tail)
     return best
 
 
@@ -347,9 +403,9 @@ def _cost(d: dict) -> Optional[float]:
 
 
 def cost_stickiness(c: Company) -> Optional[dict]:
-    """Борлуулалт өсөхөд зардал хэдэн хувиар өсөж, буурахад хэдэн хувиар буурдаг. Үеийг улирал → хагас жил → жилээр сонгоно."""
+    """Борлуулалт өсөхөд зардал хэдэн хувиар өсөж, буурахад хэдэн хувиар буурдаг. Үеийг хагас жил → жил → улирлаар сонгоно."""
     best = None
-    for kind in ("quarter", "half", "year"):
+    for kind in ("half", "year", "quarter"):
         up, dn = [], []
         for p in sorted(P.periods_with_data({"x": c}, kind, "revenue"), key=lambda q: (q.year, q.n))[-12:]:
             cur = {k: P.value(c, p, k) for k in ("revenue", "cogs", "selling_exp", "admin_exp")}
