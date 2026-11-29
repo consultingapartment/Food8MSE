@@ -56,8 +56,9 @@ def summarize(t: str, r: dict, a) -> list[str]:
     s = r["score"]
     if s["total"] is not None:
         comp = {k: x for k, x in s["components"].items() if x is not None}
-        best = max(comp, key=comp.get)
-        worst = min(comp, key=comp.get)
-        out.append(f"Нийт оноо {s['total']:.0f}/100 — {s['rating']}. Хамгийн хүчтэй тал: {LABELS[best].lower()} "
-                   f"({comp[best]:.0f}), хамгийн сул тал: {LABELS[worst].lower()} ({comp[worst]:.0f}).")
+        if comp:
+            best = max(comp, key=comp.get)
+            worst = min(comp, key=comp.get)
+            out.append(f"Нийт оноо {s['total']:.0f}/100 — {s['rating']}. Хамгийн хүчтэй тал: {LABELS[best].lower()} "
+                       f"({comp[best]:.0f}), хамгийн сул тал: {LABELS[worst].lower()} ({comp[worst]:.0f}).")
     return out
