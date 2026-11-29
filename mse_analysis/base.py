@@ -53,11 +53,43 @@ class Company:
     # ------------------------------------------------------------------ утга
     @staticmethod
     def v(r: Optional[ParsedReport], key: str) -> Optional[float]:
-        """Мөрийн утга. Тайланд байхгүй мөр = 0 (хоосон нүд), харин ТОМ дүн (нийт хөрөнгө г.м) байхгүй бол None."""
+        """Мөрийн утга. Тайланд байхгүй мөр = 0 (хоосон нүд), харин ТОМ дүн (нийт хөрөнгө г.м) байхгүй бол None.
+
+        Нөөц тооцоолол:
+          • net_income хоосон эсвэл 0 (харин profit_after_tax утгатай, жнь: MGLA 2024 Q4, SUU 2024 Q4)
+            → Татварын дараах ашиг + Зогсоосон үйл ажиллагааны ашиг.
+          • profit_before_tax хоосон → Татварын дараах ашиг + Орлогын татварын зардал.
+          • gross_profit хоосон → Борлуулалтын орлого − Өртөг.
+          • total_liabilities хоосон → Богино + Урт хугацаат өр.
+        """
         if r is None:
             return None
-        if key in r.values:
-            return r.values[key]
+        vals = r.values
+        val = vals.get(key)
+        if key == "net_income":
+            pat = vals.get("profit_after_tax")
+            if val is not None and not (val == 0 and pat):
+                return val
+            if pat is not None:
+                return pat + (vals.get("discontinued") or 0.0)
+            return None
+        if val is not None:
+            return val
+        if key == "profit_before_tax":
+            pat = vals.get("profit_after_tax")
+            if pat is not None:
+                return pat + (vals.get("income_tax") or 0.0)
+            return None
+        if key == "gross_profit":
+            rev, cogs = vals.get("revenue"), vals.get("cogs")
+            if rev is not None and cogs is not None:
+                return rev - cogs
+            return None
+        if key == "total_liabilities":
+            stl, ltl = vals.get("total_stl"), vals.get("total_ltl")
+            if stl is not None or ltl is not None:
+                return (stl or 0.0) + (ltl or 0.0)
+            return None
         return None if key in _MUST_EXIST else 0.0
 
     def ltm(self, r: ParsedReport, key: str) -> Optional[float]:
