@@ -33,32 +33,71 @@ def _num(s: str) -> float:
     return float(s) if s else 0.0
 
 
+def _normalize_ohlc(b: Bar) -> Bar:
+    """Нээлт/Дээд/Доод/Хаалт нь Доод ≤ min(Нээлт,Хаалт) ≤ max(Нээлт,Хаалт) ≤ Дээд нөхцөлийг хангахыг баталгаажуулна."""
+    cl = b.close
+    op = b.open if b.open > 0 else cl
+    hi = b.high if b.high > 0 else cl
+    lo = b.low if b.low > 0 else cl
+    hi = max(hi, op, cl, lo)
+    lo = min(lo, op, cl, hi)
+    return Bar(b.day, op, hi, lo, cl, b.qty, b.value)
+
+
 def _bar(parts: list[str]) -> Optional[Bar]:
     if len(parts) < 8:
         return None
     try:
         day = datetime.strptime(parts[7].strip(), "%Y-%m-%d").date()
         hi, lo, op, cl = (_num(p) for p in parts[1:5])
-        return Bar(day, op, hi, lo, cl, _num(parts[5]), _num(parts[6]))
+        if cl <= 0:
+            return None
+        return _normalize_ohlc(Bar(day, op, hi, lo, cl, _num(parts[5]), _num(parts[6])))
     except ValueError:
         return None
 
 
 def _clean(bars: Iterable[Bar]) -> list[Bar]:
-    """Хуучнаас шинэ рүү эрэмбэлж, огноо давхардлыг (сүүлийнхийг нь) арилгана; хаалт 0 (арилжаа болоогүй) мөрийг хасна."""
+    """Хуучнаас шинэ рүү эрэмбэлж, огноо давхардал, OHLC зөрчил болон арилжаа болоогүй (ширхэг=0) мөрийг цэвэрлэнэ."""
+    raw = [_normalize_ohlc(b) for b in bars if b.close > 0]
+    has_qty = any(b.qty > 0 for b in raw)
     by_day: dict[date, Bar] = {}
-    for b in bars:
-        if b.close > 0:
-            by_day[b.day] = b
+    for b in raw:
+        if has_qty and b.qty <= 0:
+            continue
+        by_day[b.day] = b
     return [by_day[d] for d in sorted(by_day)]
+
+
+def _adjust_splits(bars: list[Bar]) -> list[Bar]:
+    """Хувьцаа хуваагдал (МХБ-ийн өдрийн ±15% хязгаараас давсан ≥4 дахин нэг өдрийн уналт)-ыг түүхэн үнэд тохируулна."""
+    if len(bars) < 2:
+        return bars
+    out = list(bars)
+    for i in range(1, len(out)):
+        prev, cur = out[i - 1], out[i]
+        if (cur.day - prev.day).days > 45 or cur.close <= 0:
+            continue
+        ratio = prev.close / cur.close
+        if ratio < 4.0:
+            continue
+        # Цэвэр 5, 10, 20, 50, 100, 500, 1000 дахин хуваагдалд ойр бол тэр коэффициент, бусад тохиолдолд бодит харьцаа
+        factor = ratio
+        for clean in (5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 1000.0):
+            if abs(ratio - clean) / clean <= 0.15:
+                factor = clean
+                break
+        for j in range(i):
+            b = out[j]
+            out[j] = Bar(b.day, b.open / factor, b.high / factor, b.low / factor, b.close / factor,
+                         b.qty * factor, b.value)
+    return out
 
 
 def parse_trade_history(text: str, ref_prices: dict[str, float] | None = None) -> dict[str, list[Bar]]:
     """Тикер -> [Bar] (хуучнаас шинэ рүү). `ref_prices`: нэг гарчгийн дор олон компани орсон үед хэсгийг
     тикерт оноох лавлах ханш (жишээ нь inputs/market.csv-ийн ханш)."""
-    sections: list[tuple[str, list[Bar]]] = []         # (гарчиг, хэсгүүд)
     header = None
-    cur: list[Bar] = []
     last_no = None
     groups: list[tuple[str, list[list[Bar]]]] = []
     for line in text.replace("\r", "").split("\n"):
@@ -79,7 +118,6 @@ def parse_trade_history(text: str, ref_prices: dict[str, float] | None = None) -
             groups[-1][1].append([])                    # дугаарчлал дахин эхэллээ -> шинэ компанийн хэсэг
         groups[-1][1][-1].append(bar)
         last_no = no
-    del sections, cur
 
     out: dict[str, list[Bar]] = {}
     refs = ref_prices or {}
@@ -121,9 +159,9 @@ def read_csv(path: Path) -> list[Bar]:
 
 
 def load_prices(directory: Path) -> dict[str, list[Bar]]:
-    """`inputs/prices/<TICKER>.csv` бүгдийг уншина."""
+    """`inputs/prices/<TICKER>.csv` бүгдийг уншиж, цэвэрлэж, хувьцаа хуваагдалд тохируулна."""
     out: dict[str, list[Bar]] = {}
     if directory.is_dir():
         for p in sorted(directory.glob("*.csv")):
-            out[p.stem.upper()] = read_csv(p)
+            out[p.stem.upper()] = _adjust_splits(read_csv(p))
     return out
