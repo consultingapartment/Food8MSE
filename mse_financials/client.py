@@ -15,14 +15,22 @@ from .config import BASE_URL, INSECURE_FALLBACK_DOMAINS, USER_AGENT
 
 log = logging.getLogger(__name__)
 
+_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0.0.0 Safari/537.36"
+)
+
 _BROWSER_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/131.0.0.0 Safari/537.36"
-    ),
+    "User-Agent": _BROWSER_UA,
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "mn-MN,mn;q=0.9,en-US;q=0.8,en;q=0.7",
+}
+
+_CORS_HEADERS = {
+    "Sec-Fetch-Dest": "empty",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Site": "same-origin",
 }
 
 
@@ -60,34 +68,35 @@ class Client:
         return not self.strict_ssl and any(host == d or host.endswith("." + d) for d in self.insecure_domains)
 
     def _send_unverified(self, method: str, url: str, hops: int = 5,
-                         headers: dict[str, str] | None = None) -> requests.Response:
+                         headers: dict[str, str] | None = None,
+                         data: bytes | None = None, json: dict | None = None) -> requests.Response:
         """verify=False хүсэлт. Redirect-ийг гараар дагаж, зөвшөөрсөн домэйнээс гарвал зогсооно."""
         for _ in range(hops):
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", InsecureRequestWarning)
                 resp = self.session.request(method, url, timeout=self.timeout, verify=False,
-                                            allow_redirects=False, headers=headers)
+                                            allow_redirects=False, headers=headers, data=data, json=json)
             if not resp.is_redirect:
                 return resp
             url = urljoin(url, resp.headers.get("Location", ""))
-            method = "GET"
+            method, data, json = "GET", None, None
             if not self._may_skip_verify(urlparse(url).hostname or ""):
                 raise FetchError(f"{url}: баталгаажаагүй холболтоор өөр домэйн руу шилжүүлэх гэсэн тул зогсоолоо")
         raise FetchError(f"{url}: хэт олон redirect")
 
     def _request(self, url: str, host: str, headers: dict[str, str] | None = None,
-                 method: str = "GET") -> requests.Response:
+                 method: str = "GET", data: bytes | None = None, json: dict | None = None) -> requests.Response:
         if host in self._unverified_hosts:
-            return self._send_unverified(method, url, headers=headers)
+            return self._send_unverified(method, url, headers=headers, data=data, json=json)
         try:
-            return self.session.request(method, url, timeout=self.timeout, headers=headers)
+            return self.session.request(method, url, timeout=self.timeout, headers=headers, data=data, json=json)
         except requests.exceptions.SSLError:
             if not self._may_skip_verify(host):
                 raise
             log.warning("%s: SSL гэрчилгээний гинж дутуу — энэ хост дээр баталгаажуулалтгүйгээр татна "
                         "(--strict-ssl өгвөл болиулна)", host)
             self._unverified_hosts.add(host)
-            return self._send_unverified(method, url, headers=headers)
+            return self._send_unverified(method, url, headers=headers, data=data, json=json)
 
     @staticmethod
     def _referer_for(url: str) -> str:
@@ -104,30 +113,48 @@ class Client:
         root = f"{parsed.scheme}://{parsed.netloc}"
         referer = self._referer_for(url)
         self.session.headers.update(_BROWSER_HEADERS)
+        nav_headers = {
+            **_BROWSER_HEADERS,
+            "Sec-Fetch-Dest": "document",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Site": "none",
+            "Upgrade-Insecure-Requests": "1",
+        }
         try:
-            self._request(referer, host, headers=_BROWSER_HEADERS)
+            self._request(referer, host, headers=nav_headers)
         except requests.RequestException as exc:
             log.debug("%s: эцэг хуудас ачаалахад алдаа: %s", referer, exc)
 
         post_headers = {
             **_BROWSER_HEADERS,
-            "Accept": "application/json, text/plain, */*",
+            **_CORS_HEADERS,
+            "Accept": "*/*",
+            "Content-Type": "application/json",
             "Origin": root,
             "Referer": referer,
-            "X-Requested-With": "XMLHttpRequest",
         }
         xsrf = self.session.cookies.get("XSRF-TOKEN")
         if xsrf:
             post_headers["X-XSRF-TOKEN"] = unquote(xsrf)
 
         token_url = f"{root}/api/auth/session-token"
-        try:
-            resp = self._request(token_url, host, headers=post_headers, method="POST")
-        except requests.RequestException as exc:
-            log.debug("%s: session-token авахад алдаа: %s", token_url, exc)
-            return None
-        if not resp.ok:
-            log.debug("%s: хариу %s", token_url, self._error_detail(resp))
+        resp = None
+        for attempt_name, payload in (("empty", {"data": b""}), ("json={}", {"json": {}})):
+            hdrs = dict(post_headers)
+            if attempt_name == "empty":
+                hdrs["Content-Length"] = "0"
+            try:
+                resp = self._request(token_url, host, headers=hdrs, method="POST", **payload)
+            except requests.RequestException as exc:
+                log.debug("%s (%s): session-token авахад алдаа: %s", token_url, attempt_name, exc)
+                resp = None
+                continue
+            if resp.ok:
+                break
+            snippet = " ".join((resp.text or "").split())[:300]
+            log.debug("%s (%s): хариу %s | %s", token_url, attempt_name, self._error_detail(resp), snippet)
+
+        if resp is None or not resp.ok:
             return None
 
         token = None
@@ -152,6 +179,8 @@ class Client:
         merged: dict[str, str] = {}
         if token:
             merged.update(_BROWSER_HEADERS)
+            merged.update(_CORS_HEADERS)
+            merged["Accept"] = "*/*"
             merged["Referer"] = self._referer_for(url)
             merged["X-Session-Token"] = token
         if headers:
@@ -165,7 +194,7 @@ class Client:
         body = resp.text or ""
         if "SESSION_REQUIRED" in body:
             token = self._acquire_session_token(url, host)
-            merged = {**_BROWSER_HEADERS, "Referer": referer}
+            merged = {**_BROWSER_HEADERS, **_CORS_HEADERS, "Accept": "*/*", "Referer": referer}
             if token:
                 merged["X-Session-Token"] = token
             if headers:
