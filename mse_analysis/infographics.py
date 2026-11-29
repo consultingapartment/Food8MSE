@@ -80,7 +80,7 @@ def annual_trend(res: Result, out: Path) -> Path:
         labels = []
         for p, r_, n_ in zip(pers, rev, ni):
             dr, _ = P.change(r_, P.value(c, p.yoy(), "revenue"))
-            dn, nn = P.change(n_, P.value(c, p.yoy(), "net_income"))
+            dn, _nn = P.change(n_, P.value(c, p.yoy(), "net_income"))
             a = "—" if dr is None else _pct(dr)
             b = "—" if dn is None else _pct(dn)
             labels.append(f"{p.year}\nО {a}\nА {b}")
@@ -351,7 +351,7 @@ def health_check(res: Result, out: Path) -> Path:
             ax.text(9.4, y, "—" if x is None else fmt.format(x), fontsize=11, fontweight="bold", color=INK, va="center", ha="right")
     fig.tight_layout(rect=(0, 0.035, 1, _top(fig)))
     fig.text(0.5, 0.012, "Босго: ROE ≥15% / ≥5% · хөрвөх чадвар ≥1.5 / ≥1.0 · өр/өмч ≤1.0 / ≤2.0 · маржин ≥10% / ≥3% · орлого YoY ≥5% / ≥0% · Altman Z ≥2.99 / ≥1.81 "
-             "(хэвийн / анхаар, бусад нь эрсдэл). Маржин = сүүлийн тайлант үеийн (YTD); «1,000₮» зураг сүүлийн 12 сарын (LTM) тул зөрж болно. Нийт оноогоор эрэмбэлсэн.", ha="center", fontsize=8, color=MUTED)
+             "(хэвийн / анхаар, бусад нь эрсдэл). Маржин = сүүлийн 12 сарын (LTM, дутуу бол жилчилсэн). Нийт оноогоор эрэмбэлсэн.", ha="center", fontsize=8, color=MUTED)
     return _save(fig, out, "Хувьцааны эрүүл мэндийн үзлэг", _sub(res))
 
 
@@ -360,12 +360,13 @@ def monthly_returns(bars, years: int = 10) -> dict[int, list[float]]:
     """Сар бүрийн сүүлийн хаалт -> календарийн сараар бүлэглэсэн өгөөж.
     Зөвхөн сүүлийн `years` жил; тухайн сард арилжаа байгаагүй (ханш дамжигдсан) сарыг өгөөжөөс хасна — эс бөгөөс
     нимгэн арилжаатай хувьцаанд хуурамч 0% олон гарна. Одоогийн (дуусаагүй) сарыг оруулахгүй."""
-    if len(bars) < 40:
+    traded = [b for b in bars if b.qty > 0] or bars
+    if len(traded) < 40:
         return {}
-    y1, m1 = bars[-1].day.year, bars[-1].day.month
+    y1, m1 = traded[-1].day.year, traded[-1].day.month
     first = (y1 - years, m1)
     last: dict[tuple[int, int], float] = {}
-    for b in bars:
+    for b in traded:
         if (b.day.year, b.day.month) >= first:
             last[(b.day.year, b.day.month)] = b.close
     out: dict[int, list[float]] = {}
@@ -450,8 +451,8 @@ def ownership_waffle(res: Result, out: Path) -> Path:
     return _save(fig, out, "Хэн хэн эзэмшдэг вэ? — 100 хувьцаа = 100 цэг", f"эзэмшлийн мэдээлэл {as_of or '—'} · " + _sub(res))
 
 
-# ------------------------------------------------------------------ 8. Ашгийн гүүр
-BRIDGE_SHORT = ["Нийт\nашиг", "Борл.,\nмаркет.", "Удирд.", "Санхүү", "Бусад\n(цэвэр)", "Татвар", "Бусад"]
+# ------------------------------------------------------------------ 9. Ашгийн гүүр
+BRIDGE_SHORT = ["Нийт\nашиг", "Борл.,\nмаркет.", "Удирд.", "Санхүү", "Бусад\n(цэвэр)", "Татвар"]
 
 
 def profit_bridge_fig(res: Result, out: Path) -> Optional[Path]:
@@ -488,7 +489,7 @@ def profit_bridge_fig(res: Result, out: Path) -> Optional[Path]:
         ax.bar(len(vals) + 1, end, color=INK, width=0.62, zorder=2)
         ax.text(len(vals) + 1, end, f"{end:,.1f}", ha="center", va="bottom" if end >= 0 else "top", fontsize=7.5, color=INK)
         ax.set_xticks(range(len(vals) + 2))
-        ax.set_xticklabels([b["base_label"]] + BRIDGE_SHORT + [b["label"]], fontsize=6.3, color=MUTED)
+        ax.set_xticklabels([b["base_label"]] + BRIDGE_SHORT[:len(vals)] + [b["label"]], fontsize=6.5, color=MUTED)
         ax.axhline(0, color=MUTED, lw=0.8)
         ax.grid(axis="y", color=GRID, lw=0.7, zorder=0)
         ax.set_axisbelow(True)
@@ -500,7 +501,7 @@ def profit_bridge_fig(res: Result, out: Path) -> Optional[Path]:
                  "Сүүлийн тайлангийн хуримтлагдсан цэвэр ашиг өмнөх оны мөн үеэс (тэрбум ₮) · ногоон = ашгийг нэмсэн, улаан = бууруулсан · " + _sub(res))
 
 
-# ------------------------------------------------------------------ 9. Корреляци ба салбарын индекс
+# ------------------------------------------------------------------ 10. Корреляци ба салбарын индекс
 def correlation_fig(res: Result, out: Path) -> Optional[Path]:
     pc = res.insights.get("pricecorr") or {}
     ts = pc.get("tickers") or []
@@ -528,8 +529,9 @@ def correlation_fig(res: Result, out: Path) -> Optional[Path]:
     rel.sort(key=lambda x: x[1]["excess"])
     for y, (t, r) in enumerate(rel):
         a2.barh(y, r["excess"], color=GOOD if r["excess"] >= 0 else BAD, height=0.6, zorder=2)
+        beta_s = "—" if r["beta"] is None else f"{r['beta']:.2f}"
         a2.text(max(r["excess"], 0) + 0.01, y,
-                f"{r['excess'] * 100:+.0f}pp   (өөрөө {r['return'] * 100:+.0f}%, бусад {r['index'] * 100:+.0f}% · β {r['beta']:.2f})",
+                f"{r['excess'] * 100:+.0f}pp   (өөрөө {r['return'] * 100:+.0f}%, бусад {r['index'] * 100:+.0f}% · β {beta_s})",
                 va="center", ha="left", fontsize=8, color=INK)
     a2.set_yticks(range(len(rel)))
     a2.set_yticklabels([t for t, _ in rel], fontsize=9.5, color=INK, fontweight="bold")
@@ -545,12 +547,12 @@ def correlation_fig(res: Result, out: Path) -> Optional[Path]:
     a2.tick_params(axis="y", length=0)
     a2.set_title("Бусад 7-гийн дунджаас илүү/дутуу (52 долоо хоногийн өгөөж)", loc="left", fontsize=10.5, fontweight="bold", color=INK, pad=10)
     fig.tight_layout(rect=(0, 0.02, 1, _top(fig)), w_pad=3)
-    fig.text(0.5, 0.008, "Корреляци бага (ногоон) = хамт хөдөлдөггүй, багцыг төрөлжүүлнэ. Улаан = ижил чиглэлд хөдөлдөг. β = бусад 7-гийн дундажийн хөдөлгөөнд өөрийн хөдөлгөөний мэдрэмж.",
+    fig.text(0.5, 0.008, "Корреляци бага (ногоон) = хамт хөдөлдөггүй, багцыг төрөлжүүлнэ. Улаан = ижил чиглэлд хөдөлдөг. β = бусад 7-гийн дунджийн хөдөлгөөнд өөрийн хөдөлгөөний мэдрэмж.",
              ha="center", fontsize=8, color=MUTED)
     return _save(fig, out, "Аль хувьцаанууд хамт хөдөлдөг вэ? — корреляци ба салбарын индекс", _sub(res))
 
 
-# ------------------------------------------------------------------ 10. Онцгой үзүүлэлтүүд
+# ------------------------------------------------------------------ 11. Онцгой үзүүлэлтүүд
 def insights_fig(res: Result, out: Path) -> Optional[Path]:
     I = res.insights
     if not I:
@@ -565,11 +567,12 @@ def insights_fig(res: Result, out: Path) -> Optional[Path]:
         if not rows:
             ax.axis("off")
             return
+        scale = max((abs(x[1]) if cap is None else min(abs(x[1]), cap) for x in rows), default=1.0) or 1.0
         for y, (t, v) in enumerate(rows):
             vv = v if cap is None else max(min(v, cap), -cap)
             ok = (v >= (ref or 0)) == good_high
             ax.barh(y, vv, color=GOOD if ok else BAD, height=0.62, zorder=2)
-            ax.text(max(vv, ref or 0) + 0.015 * max(abs(x[1]) for x in rows), y, fmt(v) + (" ▸" if cap and abs(v) > cap else ""),
+            ax.text(max(vv, ref or 0) + 0.02 * scale, y, fmt(v) + (" ▸" if cap and abs(v) > cap else ""),
                     va="center", ha="left", fontsize=8, color=INK)
         ax.set_yticks(range(len(rows)))
         ax.set_yticklabels([t for t, _ in rows], fontsize=9, color=INK)
@@ -589,14 +592,14 @@ def insights_fig(res: Result, out: Path) -> Optional[Path]:
           lambda v: f"{v * 100:.0f}%", ref=0, good_high=False, cap=1.0,
           note="Татвар төлөхийн өмнөх ашгийн хэдэн хувь нь бусад орлого, ханшийн зөрүү,\nданснаас хассан олзоос ирсэн. Өндөр = ашиг үндсэн үйл ажиллагаанаас биш.")
     panel(axes[0, 1], "Өрийн үр өгөөж\n(ROA − зээлийн хүү, нэгж хувь)", [(t, (I["debt"].get(t) or {}).get("spread")) for t in res.tickers],
-          lambda v: f"{v * 100:+.1f}pp", note="Эерэг = зээлсэн мөнгөөр хүүгээс илүү олж байна.\nЗээлгүй компани харагдахгүй.")
+          lambda v: f"{v * 100:+.1f}pp", note="Эерэг = зээлсэн мөнгөөр хүүгээс илүү олж байна.\nЗээлгүй эсвэл хүүгийн зардал 0 компани харагдахгүй.")
     panel(axes[0, 2], "Тобин Q\n((зах зээлийн үнэлгээ + өр) ÷ нийт хөрөнгө)", [(t, I["tobin"].get(t)) for t in res.tickers],
           lambda v: f"{v:.2f}", ref=1.0, note="1-ээс бага (ногоон) = зах зээл компанийг нийт\nхөрөнгөөс нь хямд үнэлж байна.", good_high=False)
     panel(axes[1, 0], "Бүтээн байгуулалтын индекс\n(дуусаагүй барилга ÷ үндсэн хөрөнгө)", [(t, (I["build"].get(t) or {}).get("ratio")) for t in res.tickers],
           lambda v: f"{v * 100:.1f}%", good_high=True, note="Өндөр = одоо өргөжин тэлж байна\n(ирээдүйн хүчин чадал, мөн санхүүгийн ачаалал).")
     # ашиг ба ханшийн зөрүү: хос багана
     ax = axes[1, 1]
-    ax.set_title("Ханш ба ашгийн зөрүү\n(ханш 90 хоног, ашиг LTM YoY)", loc="left", fontsize=10.5, fontweight="bold", color=INK, pad=8)
+    ax.set_title("Ханш ба ашгийн зөрүү\n(ханш 90 хоног, ашиг YoY)", loc="left", fontsize=10.5, fontweight="bold", color=INK, pad=8)
     rows = [(t, I["diverge"].get(t)) for t in res.tickers if I["diverge"].get(t)]
     rows.sort(key=lambda x: (x[1]["gap"] if x[1]["gap"] is not None else -9))
     for y, (t, d) in enumerate(rows):
@@ -606,7 +609,8 @@ def insights_fig(res: Result, out: Path) -> Optional[Path]:
         if d["earn"] is not None:
             ev = max(min(d["earn"], 1.5), -1.5)
             ax.barh(y - 0.17, ev, height=0.32, color=ORANGE, zorder=2)
-            ax.text(max(ev, 0) + 0.04, y - 0.17, f"ашиг {d['earn'] * 100:+.0f}%" + (" ▸" if abs(d["earn"]) > 1.5 else ""), va="center",
+            tag = " (YTD)" if d.get("basis") == "YTD" else ""
+            ax.text(max(ev, 0) + 0.04, y - 0.17, f"ашиг{tag} {d['earn'] * 100:+.0f}%" + (" ▸" if abs(d["earn"]) > 1.5 else ""), va="center",
                     ha="left", fontsize=7.4, color=INK)
         else:
             ax.text(0, y - 0.17, " ашиг: суурь ≤ 0", va="center", fontsize=7.4, color=MUTED, style="italic")
