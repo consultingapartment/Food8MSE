@@ -135,8 +135,10 @@ def _parse_table_rows(rows: list[list[str]], today: date) -> dict[date, Bar]:
     return out
 
 
-def _parse_summary_bar(rows: list[list[str]], today: date) -> Optional[Bar]:
-    """2 баганатай (нэр | утга) хураангуй хүснэгтээс хамгийн сүүлийн арилжааны өдрийн мөрийг задлана."""
+def _parse_summary_bar(rows: list[list[str]], today: date) -> tuple[Optional[Bar], bool]:
+    """2 баганатай (нэр | утга) хураангуй хүснэгтээс сүүлийн арилжааны өдрийн мөрийг задлана.
+
+    Буцаах утга: `(Bar, has_explicit_date)` — хуудсанд огноо байхгүй үед `has_explicit_date=False` байна."""
     info: dict[str, float] = {}
     day: Optional[date] = None
     for cells in rows:
@@ -151,27 +153,27 @@ def _parse_summary_bar(rows: list[list[str]], today: date) -> Optional[Bar]:
 
     cl = _find(info, "хаалтын ханш")
     if not cl or cl <= 0:
-        return None
+        return None, False
     op = _find(info, "нээлтийн ханш") or cl
     hi = _find(info, "дээд ханш", "өдрийн дээд") or max(op, cl)
     lo = _find(info, "доод ханш", "өдрийн доод") or min(op, cl)
     # "хэлцлийн тоо" нь хувьцааны тоо ширхэг биш тул qty баганад оруулахгүй
     qty = _find(info, "тоо ширхэг", "арилжаалагдсан", "ширхэг", "тоо хэмжээ", skip=("өмнөх", "хэлцл")) or 0.0
     val = _find(info, "үнийн дүн", "арилжааны дүн") or 0.0
-    return Bar(day=day or today, open=op, high=max(hi, op, cl), low=min(lo, op, cl), close=cl, qty=qty, value=val)
+    return Bar(day=day or today, open=op, high=max(hi, op, cl), low=min(lo, op, cl), close=cl, qty=qty, value=val), (day is not None)
 
 
 def parse_history(html: str, today: date) -> list[Bar]:
     """'Арилжааны мэдээлэл' хуудаснаас олон өдрийн түүх болон сүүлийн арилжааны өдрийн ханшийг задлана.
 
-    Олон өдрийн хүснэгт олдвол бүх өдрийг (хуучнаас шинэ рүү) буцаана; зөвхөн 2 баганатай хураангуй байвал
-    сүүлийн арилжааны өдрийн хаалтыг буцаана."""
+    Олон өдрийн хүснэгт олдвол түүний бодит огноотой бүх өдрийг (хуучнаас шинэ рүү) буцаана — огноогүй
+    хураангуй хүснэгтээс амралтын/одоогийн өдрийн (`today`) хиймэл мөр үүсгэхгүй."""
     p = _Rows()
     p.feed(html)
 
     by_day = _parse_table_rows(p.rows, today)
-    summary = _parse_summary_bar(p.rows, today)
-    if summary is not None:
+    summary, has_date = _parse_summary_bar(p.rows, today)
+    if summary is not None and (has_date or not by_day):
         old = by_day.get(summary.day)
         if old is None:
             by_day[summary.day] = summary
@@ -184,6 +186,8 @@ def parse_history(html: str, today: date) -> list[Bar]:
 STALE: list[str] = []
 #: Сүүлийн `fetch` дуудлагад сүлжээ/HTTP алдаа гарсан тикерүүд
 ERRORS: list[str] = []
+#: Сүүлийн `fetch` дуудлагын өнөөдрийн огноо
+_LAST_TODAY: Optional[date] = None
 
 
 def _days_needed(inputs: Optional[Path], ticker: str, today: date, default_days: int) -> int:
@@ -217,6 +221,8 @@ def fetch(
     `only_today=False` (анхдагч): амралтын болон баярын өдөр, эсвэл гараар ажиллуулахад хамгийн сүүлийн
     арилжааны өдрийн хаалтын ханш болон хуудсанд буй бүх дутуу өдрийн мөрийг авна.
     `only_today=True`: зөвхөн яг `today` огноотой мөрийг авч, өөр өдөр байвал `STALE`-д тэмдэглэнэ."""
+    global _LAST_TODAY
+    _LAST_TODAY = today
     client = client or Client(base_url=BASE, timeout=40)
     out: dict[str, list[Bar]] = {}
     STALE.clear()
@@ -268,6 +274,11 @@ def apply(history: dict[str, list[Bar]], inputs: Path) -> list[str]:
             continue
         pp = inputs / "prices" / f"{t}.csv"
         bars = {b.day: b for b in (read_csv(pp) if pp.exists() else [])}
+        # Олон өдрийн албан ёсны түүх татагдсан бол түүний сүүлийн бодит огнооноос хойших хиймэл огноог (жнь: амралтын өдөр) цэвэрлэнэ
+        if len(new) >= 2 and _LAST_TODAY is not None:
+            last_real = new[-1].day
+            for bogus in [d for d in bars if last_real < d <= _LAST_TODAY]:
+                del bars[bogus]
         added = sum(1 for b in new if b.day not in bars)
         for b in new:                                    # өдөр аль хэдийн байвал ширхэг, дүнг 0-ээр дарахгүй
             old = bars.get(b.day)
