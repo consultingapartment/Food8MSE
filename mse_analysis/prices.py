@@ -58,12 +58,12 @@ def _bar(parts: list[str]) -> Optional[Bar]:
 
 
 def _clean(bars: Iterable[Bar]) -> list[Bar]:
-    """Хуучнаас шинэ рүү эрэмбэлж, огноо давхардал, OHLC зөрчил болон арилжаа болоогүй (ширхэг=0) мөрийг цэвэрлэнэ."""
+    """Хуучнаас шинэ рүү эрэмбэлж, огноо давхардал, OHLC зөрчил болон арилжаа болоогүй (ширхэг=0 ба үнийн дүн=0) мөрийг цэвэрлэнэ."""
     raw = [_normalize_ohlc(b) for b in bars if b.close > 0]
-    has_qty = any(b.qty > 0 for b in raw)
+    has_activity = any(b.qty > 0 or b.value > 0 for b in raw)
     by_day: dict[date, Bar] = {}
     for b in raw:
-        if has_qty and b.qty <= 0:
+        if has_activity and b.qty <= 0 and b.value <= 0:
             continue
         by_day[b.day] = b
     return [by_day[d] for d in sorted(by_day)]
