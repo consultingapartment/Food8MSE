@@ -124,16 +124,17 @@ def break_even(c: Company) -> Optional[dict]:
 
 
 def trading_liquidity(bars: list[Bar], as_of: date, today: date, window_days: int) -> Optional[dict]:
-    """`as_of`-оос өмнөх `window_days` хуанлийн өдрийн бодит арилжааны идэвх (зөвхөн ширхэг > 0 өдрүүдээр)."""
+    """`as_of`-оос өмнөх `window_days` хуанлийн өдрийн бодит арилжааны идэвх (ширхэг > 0 эсвэл үнийн дүн > 0 өдрүүдээр)."""
     if not bars:
         return None
-    traded_all = [b for b in bars if b.qty > 0]
+    traded_all = [b for b in bars if b.qty > 0 or b.value > 0]
     end = traded_all[-1].day if traded_all else bars[-1].day
     start = as_of - timedelta(days=window_days)
     win = [b for b in traded_all if start < b.day <= as_of]
     stale = (today - end).days
     n = len(win)
+    qty_days = [b.qty for b in win if b.qty > 0]
     return {"last_day": end, "stale_days": stale, "trading_days": n,
             "avg_value": sum(b.value for b in win) / n if n else 0.0,
-            "avg_qty": sum(b.qty for b in win) / n if n else 0.0,
+            "avg_qty": sum(qty_days) / len(qty_days) if qty_days else 0.0,
             "window_days": window_days}
