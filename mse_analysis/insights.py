@@ -117,7 +117,7 @@ def divergence(c: Company, bars: list[Bar], as_of: Optional[date], days: int = 9
     r = c.latest
     if r is None or not bars or as_of is None:
         return None
-    traded = [b for b in bars if b.qty > 0] or bars
+    traded = [b for b in bars if b.qty > 0 or b.value > 0] or bars
     last = traded[-1]
     back = [b for b in traded if b.day <= last.day - timedelta(days=days)]
     if not back or not back[-1].close:
@@ -142,7 +142,7 @@ def divergence(c: Company, bars: list[Bar], as_of: Optional[date], days: int = 9
 
 # ------------------------------------------------------------------ 5. Корреляци ба салбарын индекс
 def _weekly_returns(bars: list[Bar], start: date) -> dict[date, float]:
-    traded = [b for b in bars if b.qty > 0] or bars
+    traded = [b for b in bars if b.qty > 0 or b.value > 0] or bars
     wk: dict[date, float] = {}
     for b in sorted(traded, key=lambda b: b.day):
         wk[b.day - timedelta(days=b.day.weekday())] = b.close        # долоо хоногийн сүүлийн хаалт (Даваа гарагаар түлхүүрлэв)
