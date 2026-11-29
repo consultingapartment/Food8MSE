@@ -10,7 +10,7 @@ from .base import Company
 from .prices import Bar
 from .valuation import correlation
 
-BRIDGE_ITEMS = ("Нийт ашиг", "Борлуулалт, маркетинг", "Ерөнхий удирдлага", "Санхүүгийн зардал", "Бусад (цэвэр)", "Татвар", "Бусад")
+BRIDGE_ITEMS = ("Нийт ашиг", "Борлуулалт, маркетинг", "Ерөнхий удирдлага", "Санхүүгийн зардал", "Бусад (цэвэр)", "Татвар")
 
 
 # ------------------------------------------------------------------ 1. Ашгийн гүүр
@@ -24,15 +24,15 @@ def _parts(c: Company, r) -> Optional[dict[str, float]]:
     if gp is None or pbt is None or ni is None:
         return None
     sell, adm, fin = -(v(r, "selling_exp") or 0.0), -(v(r, "admin_exp") or 0.0), -(v(r, "finance_cost") or 0.0)
-    other = pbt - (gp + sell + adm + fin)                            # бусад орлого/зардал, ханшийн зөрүү, данснаас хассан олз г.м.
     taxv = -(tax or 0.0)
-    rest = ni - (pbt + taxv)                                         # зогсоосон үйл ажиллагаа г.м.
+    # Бусад орлого/зардал, ханшийн зөрүү, данснаас хассан олз, зогсоосон үйл ажиллагаа бүгдийг нэг баганад тэнцүүлнэ
+    other = ni - (gp + sell + adm + fin + taxv)
     return {"Нийт ашиг": gp, "Борлуулалт, маркетинг": sell, "Ерөнхий удирдлага": adm, "Санхүүгийн зардал": fin,
-            "Бусад (цэвэр)": other, "Татвар": taxv, "Бусад": rest, "_ni": ni}
+            "Бусад (цэвэр)": other, "Татвар": taxv, "_ni": ni}
 
 
 def profit_bridge(c: Company) -> Optional[dict]:
-    """Сүүлийн тайлангийн хуримтлагдсан цэвэр ашиг өмнөх оны мөн үеээс яагаад өөрчлөгдсөн."""
+    """Сүүлийн тайлангийн хуримтлагдсан цэвэр ашиг өмнөх оны мөн үеэс яагаад өөрчлөгдсөн."""
     r = c.latest
     prev = c.prev_same(r) if r else None
     if r is None or prev is None:
@@ -40,7 +40,10 @@ def profit_bridge(c: Company) -> Optional[dict]:
     a, b = _parts(c, r), _parts(c, prev)
     if a is None or b is None:
         return None
-    steps = {k: a[k] - b[k] for k in BRIDGE_ITEMS}
+    steps = {}
+    for k in BRIDGE_ITEMS:
+        diff = a[k] - b[k]
+        steps[k] = 0.0 if abs(diff) < 1e-6 else diff
     return {"label": r.period.label, "base_label": prev.period.label, "start": b["_ni"], "end": a["_ni"], "steps": steps}
 
 
@@ -56,7 +59,7 @@ def earnings_purity(c: Company) -> Optional[dict]:
     one_off = sum(v(r, k) or 0.0 for k in ("other_income", "fx_gain", "ppe_disposal", "intangible_disposal",
                                            "investment_gain", "other_profit")) - (v(r, "other_exp") or 0.0)
     return {"label": r.period.label, "pbt": pbt, "non_core": one_off, "core": pbt - one_off,
-            "share": one_off / pbt if pbt > 0 else None}
+            "share": one_off / pbt if pbt > 0 else None, "loss": pbt <= 0}
 
 
 # ------------------------------------------------------------------ 3. Өрийн үр өгөөж
@@ -68,20 +71,28 @@ def debt_return(c: Company) -> Optional[dict]:
     assets = c.avg(r, "total_assets")
     ebit, _ = c.ebit_flow(r)
     fin, _ = c.flow(r, "finance_cost")
-    if not assets or ebit is None:
+    if not assets or assets <= 0 or ebit is None:
         return None
     roa = ebit / assets
     if debt < 1:                                                    # мянган ₮: зээлгүй
-        return {"roa": roa, "rate": None, "spread": None, "debt": 0.0, "debt_free": True}
-    rate = (fin or 0.0) / debt
-    return {"roa": roa, "rate": rate, "spread": roa - rate, "debt": debt, "debt_free": False}
+        return {"roa": roa, "rate": None, "spread": None, "debt": 0.0, "debt_free": True, "no_fin_cost": False}
+    # Зээлтэй боловч санхүүгийн зардал 0 бол хүүг 0% гэж буруу дүгнэхгүй
+    if not fin or fin <= 0:
+        return {"roa": roa, "rate": None, "spread": None, "debt": debt, "debt_free": False, "no_fin_cost": True}
+    rate = fin / debt
+    return {"roa": roa, "rate": rate, "spread": roa - rate, "debt": debt, "debt_free": False, "no_fin_cost": False}
 
 
 # ------------------------------------------------------------------ 4. Тобин Q
 def tobin_q(c: Company, market_cap: Optional[float]) -> Optional[float]:
     r = c.latest
-    ta, tl = c.v(r, "total_assets"), c.v(r, "total_liabilities")
-    if not market_cap or not ta or tl is None:
+    if r is None:
+        return None
+    ta, tl, eq = c.v(r, "total_assets"), c.v(r, "total_liabilities"), c.v(r, "total_equity")
+    if not market_cap or not ta or ta <= 0 or tl is None:
+        return None
+    # Баланс тэнцээгүй тайлан дээр гажууд Тобин Q гаргахгүй
+    if eq is not None and abs(ta - (tl + eq)) / ta > 0.02:
         return None
     return (market_cap + tl) / ta
 
@@ -92,7 +103,7 @@ def buildout(c: Company) -> Optional[dict]:
     if r is None:
         return None
     ppe, cip = c.v(r, "ppe"), c.v(r, "cip")
-    if not ppe:
+    if not ppe or ppe <= 0:
         return None
     base = c.prev_year_end(r) if r.months != 12 else c.find(r.period.year - 1, 12)
     cip0 = c.v(base, "cip") if base else None
@@ -106,30 +117,34 @@ def divergence(c: Company, bars: list[Bar], as_of: Optional[date], days: int = 9
     r = c.latest
     if r is None or not bars or as_of is None:
         return None
-    last = bars[-1]
-    back = [b for b in bars if b.day <= last.day - timedelta(days=days)]
-    if not back:
+    traded = [b for b in bars if b.qty > 0] or bars
+    last = traded[-1]
+    back = [b for b in traded if b.day <= last.day - timedelta(days=days)]
+    if not back or not back[-1].close:
         return None
     price = last.close / back[-1].close - 1
     cur, base = c.ltm(r, "net_income"), None
     prev = c.prev_same(r)
     if prev is not None:
         base = c.ltm(prev, "net_income")
+    basis = "LTM"
     if cur is None or base is None:                                 # LTM тооцогдохгүй бол хуримтлалын YoY
         cur, base = c.v(r, "net_income"), (c.v(prev, "net_income") if prev else None)
+        basis = "YTD"
     earn = None if cur is None or base is None or base <= 0 else cur / base - 1
     verdict = None
     if earn is not None:
         gap = price - earn
         verdict = "ханш түрүүлсэн" if gap > 0.25 else "ханш хоцорсон" if gap < -0.25 else "нийцэж байна"
     return {"price": price, "earn": earn, "gap": None if earn is None else price - earn, "verdict": verdict,
-            "days": days, "since": back[-1].day, "until": last.day}
+            "basis": basis, "days": days, "since": back[-1].day, "until": last.day}
 
 
 # ------------------------------------------------------------------ 5. Корреляци ба салбарын индекс
 def _weekly_returns(bars: list[Bar], start: date) -> dict[date, float]:
+    traded = [b for b in bars if b.qty > 0] or bars
     wk: dict[date, float] = {}
-    for b in sorted(bars, key=lambda b: b.day):
+    for b in sorted(traded, key=lambda b: b.day):
         wk[b.day - timedelta(days=b.day.weekday())] = b.close        # долоо хоногийн сүүлийн хаалт (Даваа гарагаар түлхүүрлэв)
     out = {}
     for mon, close in wk.items():
