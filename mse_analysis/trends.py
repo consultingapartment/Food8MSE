@@ -37,6 +37,14 @@ def revenue_cagr(c: Company) -> Optional[float]:
     return cagr([(y, d["revenue"]) for y, d in t.items() if d["revenue"] is not None])
 
 
+def net_income_cagr(c: Company) -> Optional[float]:
+    """Цэвэр ашгийн олон жилийн дундаж өсөлт (CAGR, 12 сарын тайлангуудаар)."""
+    pts = sorted((y, d["net_income"]) for y, d in annual_table(c).items() if d["net_income"] is not None)
+    if len(pts) < 2 or pts[0][1] <= 0 or pts[-1][1] <= 0:
+        return None
+    return cagr(pts)
+
+
 def index_series(c: Company) -> dict[int, float]:
     """Орлогын индекс (анхны жил = 100)."""
     pts = sorted((y, d["revenue"]) for y, d in annual_table(c).items() if d["revenue"])
