@@ -25,6 +25,7 @@ NAVY, LIGHT, GREY = "1F3864", "D9E2F3", "F2F2F2"
 THIN = Side(style="thin", color="BFBFBF")
 RATING_FILL = {"ХУДАЛДАН АВАХ": "C6EFCE", "ХАДГАЛАХ": "FFEB9C", "ЗАРАХ": "FFC7CE",
                "ӨНДӨР": "FFC7CE", "ДУНД": "FFEB9C", "БАГА": "C6EFCE"}
+LYNCH_FILL = {"СУДЛАХ (<1)": "C6EFCE", "ТЭНЦВЭРТЭЙ (=1)": "FFEB9C", "ҮНЭТЭЙ (>1)": "FFC7CE"}
 
 
 class Sheet:
@@ -645,7 +646,7 @@ def _risk(wb, res: Result):
 # ------------------------------------------------------------------ Үнэлгээ
 def _valuation(wb, res: Result):
     s = Sheet(wb, "Үнэлгээ", [10] + [14] * 14, "548235")
-    s.title("ҮНЭЛГЭЭНИЙ ҮЖҮҮЛЭГЧ, EV/EBIT",
+    s.title("ҮНЭЛГЭЭНИЙ ҮЗҮҮЛЭГЧ, EV/EBIT",
             "EPS = LTM цэвэр ашиг ÷ хувьцаа; BVPS = эздийн өмч ÷ хувьцаа. EV = Зах зээлийн үнэлгээ + Хүүтэй өр − Мөнгө. "
             "EV/EBIT нь өрийг тооцдог тул өрийн түвшин өндөр компанид P/E-ээс бодит. Нэгж: тэрбум ₮ (өөрөөр заагаагүй бол).")
     s.blank()
@@ -662,6 +663,22 @@ def _valuation(wb, res: Result):
     s.table(["Компани", "Ханш (₮)", "Хувьцаа (ш)", "EPS (₮)", "BVPS (₮)", "P/E", "P/B", "Зах зээлийн\nүнэлгээ", "Хүүтэй өр",
              "Мөнгө", "EV", "EBIT (LTM)", "EV/EBIT", "Суурь"], rows,
             [None, "n2", "int", "n2", "n2", "n1", "n2", "bn", "bn", "bn", "bn", "bn", "n1"])
+
+    s.h2("ПИТЕР ЛИНЧИЙН ҮНЭЛГЭЭ — PEG БА PEGY")
+    s.note("PEG = P/E ÷ (Ашгийн өсөлт × 100). PEGY = P/E ÷ ((Ашгийн өсөлт + Ногдлын өгөөж) × 100). "
+           "Линчийн дүрэм: PEGY < 1.0 бол нарийвчлан судлах, = 1.0 бол тэнцвэртэй, > 1.0 бол хэт өндөр үнэтэй байж мэднэ. "
+           "P/E ≤ 0 эсвэл өсөлт (+ ногдол) ≤ 0 бол тооцохгүй.", 12)
+    lrows = []
+    for t in res.tickers:
+        v = res.r[t]["val"]
+        if not v:
+            lrows.append([t] + [None] * 7)
+            continue
+        tot = None if v.earnings_growth is None else v.earnings_growth + (v.div_yield or 0.0)
+        lrows.append([t, v.pe, v.earnings_growth, v.div_yield, tot, v.peg, v.pegy, v.lynch_verdict])
+    s.table(["Компани", "P/E", "Ашгийн өсөлт\n(g)", "Ногдлын өгөөж\n(d)", "Нийт\n(g + d)", "PEG", "PEGY",
+             "Линчийн\nдүгнэлт"], lrows,
+            [None, "n1", "pct", "pct", "pct", "n2", "n2", None], fills={7: LYNCH_FILL})
 
 
 def _graham(wb, res: Result):
