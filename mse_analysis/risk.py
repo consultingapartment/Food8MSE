@@ -19,10 +19,14 @@ def altman(c: Company, market_cap: Optional[float]) -> Optional[dict]:
         return None
     ta, tl = c.v(r, "total_assets"), c.v(r, "total_liabilities")
     ca, stl = c.v(r, "total_ca"), c.v(r, "total_stl")
-    eq = c.v(r, config.ALTMAN_X2 == "retained" and "retained" or "total_equity")
+    tot_eq = c.v(r, "total_equity")
+    eq = c.v(r, "retained" if config.ALTMAN_X2 == "retained" else "total_equity")
     ebit, _ = c.ebit_flow(r)
     rev, _ = c.flow(r, "revenue")
-    if not ta or None in (ca, stl, eq, ebit, rev) or not tl or market_cap is None:
+    if not ta or ta <= 0 or None in (ca, stl, eq, ebit, rev) or not tl or tl <= 0 or market_cap is None:
+        return None
+    # Баланс тэнцээгүй тайлан дээр гажууд Altman Z тооцохгүй
+    if tot_eq is not None and abs(ta - (tl + tot_eq)) / ta > 0.02:
         return None
     x = [(ca - stl) / ta, eq / ta, ebit / ta, market_cap / tl, rev / ta]
     z = 1.2 * x[0] + 1.4 * x[1] + 3.3 * x[2] + 0.6 * x[3] + 1.0 * x[4]
@@ -67,30 +71,42 @@ def _no_dilution(c: Company, r, prev) -> Optional[bool]:
 def interest_sensitivity(c: Company) -> Optional[dict]:
     """Санхүүгийн зардал ×k болбол цэвэр ашиг (татварын хамгаалалтгүй, консерватив)."""
     r = c.latest
+    if r is None:
+        return None
     ni, _ = c.flow(r, "net_income")
     fin, _ = c.flow(r, "finance_cost")
-    if r is None or ni is None:
+    if ni is None:
         return None
     fin = fin or 0.0
+    debt = c.interest_debt(r)
     cases = {k: ni - (k - 1) * fin for k in (1, 1.5, 2, 3)}
-    chg = None if ni <= 0 else cases[3] / ni - 1
     if ni <= 0:
-        note = "Алдагдалтай"
+        chg, note = None, "Алдагдалтай"
+    elif fin == 0 and debt >= 1:
+        chg, note = None, "Хүүтэй өртэй боловч санхүүгийн зардал 0 — тайлан шалгах"
     elif fin == 0:
-        note = "Санхүүгийн зардалгүй — хүүнд мэдрэмжгүй"
-    elif chg >= -0.15:
-        note = "Тэсвэртэй"
-    elif chg >= -0.40:
-        note = "Дунд зэрэг мэдрэмжтэй"
+        chg, note = 0.0, "Санхүүгийн зардалгүй — хүүнд мэдрэмжгүй"
     else:
-        note = "Эмзэг"
+        chg = cases[3] / ni - 1
+        if chg >= -0.15:
+            note = "Тэсвэртэй"
+        elif chg >= -0.40:
+            note = "Дунд зэрэг мэдрэмжтэй"
+        else:
+            note = "Эмзэг"
     return {"finance_cost": fin, "cases": cases, "change_3x": chg, "note": note}
 
 
 def break_even(c: Company) -> Optional[dict]:
     r = c.latest
+    if r is None:
+        return None
     rev, _ = c.flow(r, "revenue")
     gp, _ = c.flow(r, "gross_profit")
+    if gp is None and rev is not None:
+        cogs, _ = c.flow(r, "cogs")
+        if cogs is not None:
+            gp = rev - cogs
     if rev is None or gp is None or rev <= 0:
         return None
     sell, adm, fin = (c.flow(r, k)[0] or 0.0 for k in ("selling_exp", "admin_exp", "finance_cost"))
@@ -108,13 +124,13 @@ def break_even(c: Company) -> Optional[dict]:
 
 
 def trading_liquidity(bars: list[Bar], as_of: date, today: date, window_days: int) -> Optional[dict]:
-    """`as_of`-оос өмнөх `window_days` хуанлийн өдрийн арилжааны идэвх. `as_of` = бүх тикерийн ханшийн хамгийн сүүлийн өдөр
-    (нэг тикерийн өгөгдөл хоцорсон бол идэвх нь 0 болно)."""
+    """`as_of`-оос өмнөх `window_days` хуанлийн өдрийн бодит арилжааны идэвх (зөвхөн ширхэг > 0 өдрүүдээр)."""
     if not bars:
         return None
-    end = bars[-1].day
+    traded_all = [b for b in bars if b.qty > 0]
+    end = traded_all[-1].day if traded_all else bars[-1].day
     start = as_of - timedelta(days=window_days)
-    win = [b for b in bars if start < b.day <= as_of]
+    win = [b for b in traded_all if start < b.day <= as_of]
     stale = (today - end).days
     n = len(win)
     return {"last_day": end, "stale_days": stale, "trading_days": n,
