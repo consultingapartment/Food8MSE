@@ -29,6 +29,7 @@ def _panels(res: Result):
     dep = res.assumptions.deposit_rate
     pct = lambda x: f"{x * 100:.0f}%" if abs(x) >= 1 else f"{x * 100:.1f}%"
     mult = lambda x: f"{x:.2f}x"
+    dec2 = lambda x: f"{x:.2f}"
     num = lambda x: f"{x:.0f}"
     v = lambda r, k: _g(r.get("val"), k)
     rt = lambda r, k: _g(r.get("ratios"), k)
@@ -39,6 +40,7 @@ def _panels(res: Result):
         ("Ногдол ашгийн өгөөж", lambda r: v(r, "div_yield"), pct, 0.30, [(dep, f"хадгаламж {dep * 100:.0f}%")], None),
         ("Graham-аас хямд байх хувь", lambda r: v(r, "graham_margin"), pct, 1.0, [(0.0, "")], None),
         ("Бодит үнэ цэнийн хөнгөлөлт", lambda r: v(r, "real_discount"), pct, 1.0, [(0.0, "")], None),
+        ("PEGY (Линч, <1.0 бол судлах)", lambda r: v(r, "pegy"), dec2, 3.0, [(1.0, "1.0")], "pegy"),
     ]
     fin = [
         ("ROE (өөрийн хөрөнгийн өгөөж)", lambda r: rt(r, "roe"), pct, 0.60, [], None),
@@ -66,6 +68,9 @@ def _draw(ax, title: str, rows: list[tuple[str, Optional[float]]], fmt: Callable
     for t, x in got:
         if kind == "score":
             colors.append(GOOD if x >= res.assumptions.rating_buy else MID if x >= res.assumptions.rating_hold else BAD)
+        elif kind == "pegy":
+            r_val = round(x, 2)
+            colors.append(GOOD if r_val < 1.0 else MID if r_val == 1.0 else BAD)
         else:
             colors.append(BAR)
     ys = range(len(got))
@@ -99,15 +104,22 @@ def _figure(res: Result, title: str, panels, out: Path) -> Path:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, axes = plt.subplots(2, 3, figsize=(15, 8.4))
+    ncols = 3
+    nrows = (len(panels) + ncols - 1) // ncols
+    fig, axes = plt.subplots(nrows, ncols, figsize=(15, 4.2 * nrows))
     for ax, (ttl, fn, fmt, cap, refs, kind) in zip(axes.flat, panels):
         rows = [(t, fn(res.r[t])) for t in res.tickers]
         _draw(ax, ttl, rows, fmt, cap, refs, kind, res)
+    for ax in axes.flat[len(panels):]:
+        ax.axis("off")
     px = f"ханш: {res.as_of_prices}" if res.as_of_prices else "ханш: —"
-    fig.suptitle(title, x=0.012, y=0.985, ha="left", fontsize=14, fontweight="bold", color=INK)
-    fig.text(0.012, 0.935, f"{px} · сүүлийн тайлан: {_latest(res)} · ▸ = тэнхлэгээс хэтэрсэн утга · хөрөнгө оруулалтын зөвлөгөө биш",
+    y_title = 0.985 if nrows == 2 else 0.99
+    y_sub = 0.935 if nrows == 2 else 0.955
+    top_rect = 0.92 if nrows == 2 else 0.94
+    fig.suptitle(title, x=0.012, y=y_title, ha="left", fontsize=14, fontweight="bold", color=INK)
+    fig.text(0.012, y_sub, f"{px} · сүүлийн тайлан: {_latest(res)} · ▸ = тэнхлэгээс хэтэрсэн утга · хөрөнгө оруулалтын зөвлөгөө биш",
              fontsize=9, color=MUTED, ha="left")
-    fig.tight_layout(rect=(0, 0, 1, 0.92), h_pad=2.2, w_pad=2.0)
+    fig.tight_layout(rect=(0, 0, 1, top_rect), h_pad=2.2, w_pad=2.0)
     from . import brand
     brand.stamp(fig)
     out.parent.mkdir(parents=True, exist_ok=True)
