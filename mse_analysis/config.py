@@ -20,7 +20,7 @@ SEC_CODES = {"APU": 90, "TUM": 549, "TCK": 22, "SUU": 135, "MFC": 551, "GAZR": 5
 class Assumptions:
     """`inputs/assumptions.json`-оор дарж болно."""
     deposit_rate: float = 0.14            # банкны хадгаламжийн хүү (жилийн)
-    target_yield: float = 0.16            # хөрөнгө оруулагчийн шаардах ногдол ашгийн өгөөж
+    target_yield: float = 0.15            # хөрөнгө оруулагчийн шаардах ногдол ашгийн өгөөж (required_return-тэй нэгдсэн)
     dividend_year: int = 2025             # inputs/market.csv дахь dps аль оны ногдол ашиг
     graham_yield: float = 0.14            # Грахамын томьёоны Y (өгөөжийн суурь). Анхдагч нь хадгаламжийн хүү
     graham_growth_cap: float = 0.05       # Грахамын g-ийн дээд хязгаар (жилийн өсөлт, 5%)
@@ -40,9 +40,10 @@ class Assumptions:
     w_pe: float = 0.20
     w_pb: float = 0.20
     graham_full: float = 0.2              # Ханш/Graham Number ≤ энэ бол 100 оноо
-    graham_zero: float = 4.0              # ≥ энэ бол 0 оноо
+    graham_zero: float = 1.5              # ≥ энэ бол 0 оноо (Graham-аас 50%+ үнэтэй бол 0)
     div_zero_yield: float = 0.02          # ногдлын өгөөж ≤ энэ бол 0 оноо
     div_full_ratio: float = 0.95          # өгөөж ≥ хадгаламжийн хүү × энэ бол 100 оноо
+    div_verdict_spread: float = -0.03     # ногдол хангалттай дүгнэлтийн босго (хадгаламжийн хүү − 3%)
     pe_full_earnings_yield: float = 0.30  # ашгийн өгөөж (1/PE) ≥ энэ бол 100 оноо
     pb_full: float = 0.5                  # P/B ≤ энэ бол 100 оноо
     pb_zero: float = 2.0                  # P/B ≥ энэ бол 0 оноо
