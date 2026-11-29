@@ -70,12 +70,17 @@ def main(argv: list[str] | None = None) -> int:
         from . import live
         today = args.date or _ub_today()
         try:
-            history = live.fetch(args.inputs / "_raw", today)
+            history = live.fetch(args.inputs / "_raw", today, inputs=args.inputs)
         except Exception as e:                                   # сүлжээ, сайтын өөрчлөлт
             log.error("Ханш татаж чадсангүй: %s", e)
             _alert(args, f"❌ МХБ хүнс — {today}: ханш татаж чадсангүй ({type(e).__name__})")
             return 1
-        if not history and len(live.STALE) == len(live.SECURITY_IDS):          # бүх хуудас өмнөх өдрийн ханштай
+        if not history and len(live.ERRORS) == len(live.SECURITY_IDS):
+            sample = live.ERRORS[0] if live.ERRORS else "тодорхойгүй алдаа"
+            log.error("open.mse.mn руу холбогдож чадсангүй (%d/%d): %s", len(live.ERRORS), len(live.SECURITY_IDS), sample)
+            _alert(args, f"❌ МХБ хүнс — {today}: open.mse.mn руу холбогдож чадсангүй ({sample}), файл өөрчлөгдөөгүй")
+            return 1
+        if not history and len(live.STALE) == len(live.SECURITY_IDS):
             log.info("%s: арилжаа болоогүй (баяр, амралт) — ханш, шинжилгээ шинэчлэхгүй", today)
             return 0
         if not history:
