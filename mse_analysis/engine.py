@@ -52,15 +52,16 @@ def compute(reports: Path, inputs_dir: Path, today: date, a: Assumptions | None 
         r["ratios"] = ratios(c, c.latest)
         r["series"] = series(c)
         r["dupont_series"] = dupont_series(c)
-        r["val"] = valuation.value(c, m, a) if m else None
+        r["annual"] = trends.annual_table(c)
+        r["revenue_cagr"] = trends.revenue_cagr(c)
+        r["net_income_cagr"] = trends.net_income_cagr(c)
+        r["val"] = valuation.value(c, m, a, earnings_growth=r["net_income_cagr"]) if m else None
         r["cheap"] = valuation.cheapness(r["val"], a) if r["val"] else None
         r["altman"] = risk.altman(c, r["val"].market_cap if r["val"] else None)
         r["piotroski"] = risk.piotroski(c)
         r["sens"] = risk.interest_sensitivity(c)
         r["break_even"] = risk.break_even(c)
         r["no_interest"] = (c.flow(c.latest, "finance_cost")[0] or 0) == 0
-        r["annual"] = trends.annual_table(c)
-        r["revenue_cagr"] = trends.revenue_cagr(c)
         r["index"] = trends.index_series(c)
         r["margin_vol"] = trends.margin_volatility(c)
         r["breakdown"] = trends.breakdown(c)
