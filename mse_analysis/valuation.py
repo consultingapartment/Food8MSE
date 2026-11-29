@@ -44,12 +44,12 @@ class Valuation:
     div_spread: Optional[float]        # ногдлын өгөөж − хадгаламжийн хүү
     real_value: Optional[float]        # Бодит үнэлгээ = GN × (1 + зөрүү)
     real_discount: Optional[float]     # 1 − Ханш/Бодит үнэлгээ
-    price_for_target_yield: Optional[float]   # шаардах өгөөжид хүрэх ханш = Ногдол ÷ 16%
+    price_for_target_yield: Optional[float]   # шаардах өгөөжид хүрэх ханш = Ногдол ÷ шаардах өгөөж
     graham_multiple: Optional[float]   # Graham Number ÷ тэр ханш
     yield_at_graham: Optional[float]   # Graham Number-ээр авбал ногдлын өгөөж
     verdict: str = ""
     note: str = ""
-    earnings_growth: Optional[float] = None   # Ашгийн жилийн өсөлт (аравтын бутархай, жнь: 0.08 = 8%)
+    earnings_growth: Optional[float] = None   # Ашгийн жилийн өсөлт (CAGR 3–5ж, аравтын бутархай)
     peg: Optional[float] = None               # P/E ÷ (Ашгийн өсөлт × 100)
     pegy: Optional[float] = None              # P/E ÷ ((Ашгийн өсөлт + Ногдлын өгөөж) × 100)
     lynch_verdict: str = ""                   # Питер Линчийн дүгнэлт
@@ -138,7 +138,7 @@ def verdict(v: Valuation, a: Assumptions) -> tuple[str, str]:
     if v.graham_margin is None:
         return "ГРАХАМ ТООЦОХГҮЙ", "Цэвэр ашиг эсвэл эздийн өмч сөрөг тул Graham Number тооцогдохгүй."
     cheap = v.graham_margin > 0
-    pay = v.div_spread is not None and v.div_spread >= -0.02
+    pay = v.div_spread is not None and v.div_spread >= getattr(a, "div_verdict_spread", -0.03)
     if cheap and pay:
         return "ХЯМД БА НОГДОЛ ХАНГАЛТТАЙ", "Хөрөнгийн үнэлгээгээр хямд, ногдлын өгөөж хадгаламжид ойр."
     if cheap:
@@ -166,7 +166,7 @@ def cheapness(v: Valuation, a: Assumptions) -> dict[str, Optional[float]]:
 
 # ------------------------------------------------------------------ BCG
 def bcg_class(cap: Optional[float], growth: Optional[float], mean_cap: float, mean_growth: float) -> str:
-    """Зах зээлийн үнэлгээ (хэмжээ) ба орлогын CAGR (өсөлт)-ийн дундажтай харьцуулсан 4 ангилал."""
+    """Зах зээлийн үнэлгээ (хэмжээ) ба орлогын CAGR (өсөлт)-ийн медиантай харьцуулсан 4 ангилал."""
     if cap is None or growth is None:
         return "Тодорхойгүй"
     big, fast = cap >= mean_cap, growth >= mean_growth
