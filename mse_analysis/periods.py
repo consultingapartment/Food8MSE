@@ -138,7 +138,7 @@ def _span(c: Company, year: int, a: int, b: int, key: str) -> Optional[float]:
 
 
 def latest_view(c: Company, key: str) -> dict:
-    """Компанийн САЛТ тайлангаас гарах бүх харьцуулалт (мянган ₮): хуримтлал (YTD), сүүлийн улирал, сүүлийн хагас жил;
+    """Компанийн сүүлийн тайлангаас гарах бүх харьцуулалт (мянган ₮): хуримтлал (YTD), сүүлийн улирал, сүүлийн бүрэн хагас жил;
     тус бүрийг өмнөх үетэй болон өмнөх оны мөн үетэй. Тооцох тайлан дутуу бол None (зохиож бөглөхгүй)."""
     r = c.latest
     if r is None or not r.period.year:
@@ -149,10 +149,18 @@ def latest_view(c: Company, key: str) -> dict:
     q = _span(c, y, m - 3, m, key)
     pq = _span(c, y, m - 6, m - 3, key) if m > 3 else _span(c, y - 1, 9, 12, key)
     out["q"], out["q_prev"], out["q_py"] = q, pq, _span(c, y - 1, m - 3, m, key)
-    out["q_label"] = f"Q{m // 3}"
-    if m in (6, 12):
-        h = _span(c, y, m - 6, m, key)
-        ph = _span(c, y - 1, 6, 12, key) if m == 6 else _span(c, y, 0, 6, key)
-        out["h"], out["h_prev"], out["h_py"] = h, ph, _span(c, y - 1, m - 6, m, key)
-        out["h_label"] = f"H{m // 6}"
+    out["q_label"] = f"Q{m // 3}" if q is not None else ""
+    # Хамгийн сүүлийн бүрэн хагас жил (Q3 тайлантай үед ч тухайн оны H1-ийг хамт харуулна)
+    if m == 12:
+        hp = Per("half", y, 2)
+        h_label = "H2"
+    elif m in (6, 9):
+        hp = Per("half", y, 1)
+        h_label = "H1"
+    else:
+        hp = Per("half", y - 1, 2)
+        h_label = f"{y - 1} H2"
+    h = value(c, hp, key)
+    out["h"], out["h_prev"], out["h_py"] = h, value(c, hp.prev(), key), value(c, hp.yoy(), key)
+    out["h_label"] = h_label if h is not None else ""
     return out
