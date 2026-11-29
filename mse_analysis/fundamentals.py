@@ -70,15 +70,22 @@ def ratios(c: Company, r: ParsedReport) -> dict[str, Optional[float]]:
         + (v("other_fin_assets") or 0)
     ta, eq, tl = v("total_assets"), v("total_equity"), v("total_liabilities")
     rev, gp, ni = v("revenue"), v("gross_profit"), v("net_income")
-    op = None if gp is None else gp - (v("selling_exp") or 0) - (v("admin_exp") or 0)
-    ebit = c.ebit(r)
 
+    # Орлогын тайлангийн бүх маржин болон өгөөжийг нэг сууриар (LTM, дутуу бол жилчилсэн) тооцно
     rev_f, basis = c.flow(r, "revenue")
     cogs_f, _ = c.flow(r, "cogs")
+    gp_f, _ = c.flow(r, "gross_profit")
+    if gp_f is None and rev_f is not None and cogs_f is not None:
+        gp_f = rev_f - cogs_f
+    sell_f, _ = c.flow(r, "selling_exp")
+    adm_f, _ = c.flow(r, "admin_exp")
+    op_f = None if gp_f is None else gp_f - (sell_f or 0.0) - (adm_f or 0.0)
     ni_f, _ = c.flow(r, "net_income")
     ebit_f, _ = c.ebit_flow(r)
+    fin_f, _ = c.flow(r, "finance_cost")
+
     avg_ta, avg_eq = c.avg(r, "total_assets"), c.avg(r, "total_equity")
-    fin = v("finance_cost") or 0.0
+    cap_emp = None if ta is None or stl is None else ta - stl
 
     debt = c.interest_debt(r)
     net_debt = None if cash is None else debt - cash
@@ -90,21 +97,21 @@ def ratios(c: Company, r: ParsedReport) -> dict[str, Optional[float]]:
         "quick_ratio": div(None if ca is None else cash + other_liquid if cash is not None else None, stl),
         "cash_ratio": div(cash, stl),
         "working_capital": sub(ca, stl),
-        "wc_to_assets": div(sub(ca, stl), ta),
-        "gross_margin": div(gp, rev),
-        "operating_margin": div(op, rev),
-        "ebit_margin": div(ebit, rev),
-        "net_margin": div(ni, rev),
-        "roa": div(ni_f, avg_ta),
-        "roe": div(ni_f, avg_eq),
-        "roce": div(ebit_f, None if ta is None or stl is None else ta - stl),
-        "debt_ratio": div(tl, ta),
+        "wc_to_assets": div(sub(ca, stl), ta) if (ta or 0) > 0 else None,
+        "gross_margin": div(gp_f, rev_f),
+        "operating_margin": div(op_f, rev_f),
+        "ebit_margin": div(ebit_f, rev_f),
+        "net_margin": div(ni_f, rev_f),
+        "roa": div(ni_f, avg_ta) if (avg_ta or 0) > 0 else None,
+        "roe": div(ni_f, avg_eq) if (avg_eq or 0) > 0 else None,
+        "roce": div(ebit_f, cap_emp) if (cap_emp or 0) > 0 else None,
+        "debt_ratio": div(tl, ta) if (ta or 0) > 0 else None,
         "debt_to_equity": div(tl, eq) if (eq or 0) > 0 else None,
-        "equity_ratio": div(eq, ta),
+        "equity_ratio": div(eq, ta) if (ta or 0) > 0 else None,
         "net_debt": net_debt,
         "net_debt_to_ebit": div(net_debt, ebit_f) if (ebit_f or 0) > 0 else None,
-        "interest_coverage": div(ebit, fin) if fin > 0 else None,
-        "asset_turnover": div(rev_f, avg_ta),
+        "interest_coverage": div(ebit_f, fin_f) if (fin_f or 0) > 0 else None,
+        "asset_turnover": div(rev_f, avg_ta) if (avg_ta or 0) > 0 else None,
         "inventory_days": _days(c.avg(r, "inventory"), cogs_f),
         "receivable_days": _days(c.avg(r, "receivable"), rev_f),
         "payable_days": _days(c.avg(r, "payable"), cogs_f),
@@ -132,13 +139,13 @@ def dupont(c: Company, r: ParsedReport) -> dict[str, Optional[float]]:
     rev_f, basis = c.flow(r, "revenue")
     avg_ta, avg_eq = c.avg(r, "total_assets"), c.avg(r, "total_equity")
     out = {
-        "tax_burden": div(ni_f, pbt_f),
-        "interest_burden": div(pbt_f, ebit_f),
+        "tax_burden": div(ni_f, pbt_f) if (pbt_f or 0) > 0 else None,
+        "interest_burden": div(pbt_f, ebit_f) if (ebit_f or 0) > 0 else None,
         "ebit_margin": div(ebit_f, rev_f),
         "net_margin": div(ni_f, rev_f),
-        "asset_turnover": div(rev_f, avg_ta),
-        "equity_multiplier": div(avg_ta, avg_eq),
-        "roe": div(ni_f, avg_eq),
+        "asset_turnover": div(rev_f, avg_ta) if (avg_ta or 0) > 0 else None,
+        "equity_multiplier": div(avg_ta, avg_eq) if (avg_eq or 0) > 0 else None,
+        "roe": div(ni_f, avg_eq) if (avg_eq or 0) > 0 else None,
     }
     out["_basis"] = basis                                           # type: ignore[assignment]
     return out
