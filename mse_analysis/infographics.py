@@ -360,7 +360,7 @@ def monthly_returns(bars, years: int = 10) -> dict[int, list[float]]:
     """Сар бүрийн сүүлийн хаалт -> календарийн сараар бүлэглэсэн өгөөж.
     Зөвхөн сүүлийн `years` жил; тухайн сард арилжаа байгаагүй (ханш дамжигдсан) сарыг өгөөжөөс хасна — эс бөгөөс
     нимгэн арилжаатай хувьцаанд хуурамч 0% олон гарна. Одоогийн (дуусаагүй) сарыг оруулахгүй."""
-    traded = [b for b in bars if b.qty > 0] or bars
+    traded = [b for b in bars if b.qty > 0 or b.value > 0] or bars
     if len(traded) < 40:
         return {}
     y1, m1 = traded[-1].day.year, traded[-1].day.month
