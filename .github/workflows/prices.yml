@@ -1,12 +1,10 @@
 name: prices
 
-# Даваа–Баасан 15:00 (Улаанбаатар) — арилжаа 10:00–13:00 тул хаасны дараа тухайн өдрийн хаалтыг татна
-# ханшийг татаж, шинжилгээ хийж, харьцуулсан зураг + Excel-ийг Telegram-д илгээнэ.
+# Даваа–Баасан 18:00 (Улаанбаатар, UTC+8 = 10:00 UTC) — арилжаа, клиринг дууссаны дараа хаалтын ханшийг татна.
+# Зөвхөн ханш, Excel болон зургийг репод шинэчилж хадгална (Telegram руу өдөр бүр илгээхгүй).
 on:
   schedule:
-    # Жил бүрийн 4-р сарын 1 болон 8-р сарын 15-ны 15:00 цагт (Улаанбаатар)
-    - cron: "0 7 1 4 *"
-    - cron: "0 7 15 8 *"
+    - cron: "0 10 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -26,11 +24,8 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - name: Ханш татаж шинжилгээ хийх, зураг гаргаж Telegram-д илгээх
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python -m mse_analysis -v --fetch-prices --charts --notify
+      - name: Ханш татаж шинжилгээ хийх, зураг гаргах
+        run: python -m mse_analysis -v --fetch-prices --charts
       - name: Хариуны түүхий өгөгдлийг хадгалах (алдааг оношлоход)
         if: always()
         uses: actions/upload-artifact@v4
